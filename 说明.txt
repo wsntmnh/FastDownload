@@ -1,5 +1,5 @@
 极速下载（FastDownload）
-版本：1.1.0 build 2
+版本：1.2.0 build 3
 bundle：com.shidongliang.fastdownload
 最低 iOS 17，未签名 IPA，用 Sideloadly / AltStore 自签安装。
 
