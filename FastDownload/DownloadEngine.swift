@@ -110,11 +110,17 @@ final class DownloadManager: NSObject, ObservableObject {
 
     func checkClipboard() {
         guard let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !text.isEmpty, text.count < 4096 else { return }
+              !text.isEmpty, text.count < 8192 else { return }
         let lower = text.lowercased()
-        guard lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.contains("magnet:?") else { return }
-        if items.contains(where: { $0.urlString == text }) { return }
-        clipboardHint = text
+        let magnets = Self.extractMagnets(text)
+        let isHTTP = lower.hasPrefix("http://") || lower.hasPrefix("https://")
+        guard !magnets.isEmpty || isHTTP else { return }
+        // 已建过任务的不重复建
+        let links = magnets.isEmpty ? [text] : magnets
+        if links.allSatisfy({ link in items.contains(where: { $0.urlString == link }) }) { return }
+        // 自动建任务开始下载，不只提示
+        _ = add(link: text)
+        clipboardHint = nil
     }
 
     // MARK: - 控制
