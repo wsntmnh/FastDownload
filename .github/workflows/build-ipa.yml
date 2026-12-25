@@ -9,7 +9,7 @@ on:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -31,6 +31,18 @@ jobs:
 
       - name: Verify clean
         run: bash scripts/verify-clean.sh
+
+      - name: Install libtorrent build deps
+        run: brew install boost cmake ninja
+
+      - name: Cache libtorrent
+        uses: actions/cache@v4
+        with:
+          path: build/libtorrent
+          key: libtorrent-v2.0.11-ios-arm64-boost
+
+      - name: Build libtorrent (official source)
+        run: bash scripts/build-libtorrent.sh
 
       - name: Build IPA
         run: bash scripts/build-ipa.sh
