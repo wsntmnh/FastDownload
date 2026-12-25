@@ -3,7 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 echo "=== libtorrent archive check ==="
 file build/libtorrent/lib/libtorrent-rasterbar.a || true
-ar -t build/libtorrent/lib/libtorrent-rasterbar.a | sort | uniq -d | head || true
+printf '#include <libtorrent/session_params.hpp>\nint main(){ libtorrent::session_params p; return 0; }\n' > /tmp/m.cpp
+xcrun clang++ -std=c++17 -target arm64-apple-ios17.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -Ibuild/libtorrent/include /tmp/m.cpp build/libtorrent/lib/libtorrent-rasterbar.a -o /tmp/m 2>&1 | head -20 || true
+ls -lh /tmp/m || true
 echo "=== Build unit tests (compile check) ==="
 mkdir -p build
 if ! xcodebuild build-for-testing -project FastDownload.xcodeproj \
