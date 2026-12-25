@@ -1,0 +1,278 @@
+import SwiftUI
+import QuickLook
+
+struct ContentView: View {
+    @EnvironmentObject var manager: DownloadManager
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var showAdd = false
+    @State private var showSettings = false
+    @State private var previewURL: URL?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if manager.items.isEmpty {
+                    ContentUnavailableView {
+                        Label("还没有下载任务", systemImage: "arrow.down.circle")
+                    } description: {
+                        Text("点右上角 + 粘贴 http/https 直链，\n多连接分片加速下载。")
+                    }
+                } else {
+                    List {
+                        if let hint = manager.clipboardHint {
+                            Section {
+                                HStack {
+                                    Image(systemName: "doc.on.clipboard")
+                                        .foregroundStyle(.blue)
+                                    Text(hint)
+                                        .lineLimit(2)
+                                        .font(.footnote)
+                                    Spacer()
+                                    Button("下载") {
+                                        _ = manager.add(link: hint)
+                                        manager.clipboardHint = nil
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    Button {
+                                        manager.clipboardHint = nil
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            } header: {
+                                Text("剪贴板里的链接")
+                            }
+                        }
+                        Section("下载任务") {
+                            ForEach(manager.items) { item in
+                                DownloadRow(item: item, previewURL: $previewURL)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("极速下载")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showSettings = true } label: {
+                        Image(systemName: "gearshape")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showAdd = true } label: {
+                        Image(systemName: "plus")
+                    }
+                }
+            }
+            .sheet(isPresented: $showAdd) { AddDownloadView() }
+            .sheet(isPresented: $showSettings) { SettingsView() }
+            .quickLookPreview($previewURL)
+            .onAppear { manager.checkClipboard() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { manager.checkClipboard() }
+            }
+        }
+    }
+}
+
+struct DownloadRow: View {
+    @EnvironmentObject var manager: DownloadManager
+    @ObservedObject var item: DownloadItem
+    @Binding var previewURL: URL?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: iconName)
+                    .foregroundStyle(iconColor)
+                Text(item.fileName)
+                    .font(.headline)
+                    .lineLimit(2)
+                Spacer()
+                Text(item.state.title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if item.state == .downloading || item.state == .paused || item.state == .waiting {
+                ProgressView(value: item.progress)
+                HStack {
+                    Text("\(DownloadStore.formatBytes(item.downloadedBytes)) / \(item.totalBytes > 0 ? DownloadStore.formatBytes(item.totalBytes) : "未知")")
+                    Spacer()
+                    if item.state == .downloading {
+                        Text(DownloadStore.formatSpeed(item.speed))
+                        if !item.etaText.isEmpty { Text(item.etaText) }
+                    }
+                    Text("\(Int(item.progress * 100))%")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            if item.state == .finished {
+                Text(DownloadStore.formatBytes(item.totalBytes))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if !item.message.isEmpty {
+                Text(item.message)
+                    .font(.caption)
+                    .foregroundStyle(item.state == .failed ? .red : .secondary)
+            }
+            HStack(spacing: 16) {
+                switch item.state {
+                case .downloading, .probing:
+                    Button { manager.pause(item) } label: { Label("暂停", systemImage: "pause.fill") }
+                    Button(role: .destructive) { manager.cancelAndDelete(item) } label: {
+                        Label("取消", systemImage: "xmark")
+                    }
+                case .paused, .failed, .waiting:
+                    Button { manager.resume(item) } label: { Label("继续", systemImage: "play.fill") }
+                    Button(role: .destructive) { manager.cancelAndDelete(item) } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                case .finished:
+                    Button { previewURL = item.finalURL } label: { Label("打开", systemImage: "eye") }
+                    ShareLink(item: item.finalURL) { Label("分享", systemImage: "square.and.arrow.up") }
+                    Button(role: .destructive) { manager.deleteFinishedFile(item) } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                case .magnet:
+                    Button {
+                        if let info = MagnetInfo.parse(item.urlString) {
+                            UIPasteboard.general.string = info.hash
+                        }
+                    } label: { Label("复制 infohash", systemImage: "doc.on.doc") }
+                    Button(role: .destructive) { manager.cancelAndDelete(item) } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                }
+            }
+            .font(.subheadline)
+            .buttonStyle(.borderless)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var iconName: String {
+        switch item.state {
+        case .finished: return "checkmark.circle.fill"
+        case .failed: return "exclamationmark.circle.fill"
+        case .magnet: return "link.circle.fill"
+        case .paused: return "pause.circle.fill"
+        default: return "arrow.down.circle.fill"
+        }
+    }
+
+    private var iconColor: Color {
+        switch item.state {
+        case .finished: return .green
+        case .failed: return .red
+        case .magnet: return .orange
+        case .paused: return .gray
+        default: return .blue
+        }
+    }
+}
+
+struct AddDownloadView: View {
+    @EnvironmentObject var manager: DownloadManager
+    @Environment(\.dismiss) private var dismiss
+    @State private var link = ""
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextEditor(text: $link)
+                        .frame(minHeight: 90)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    Button {
+                        if let text = UIPasteboard.general.string { link = text }
+                    } label: {
+                        Label("粘贴剪贴板", systemImage: "doc.on.clipboard")
+                    }
+                } header: {
+                    Text("下载链接")
+                } footer: {
+                    Text("支持 http/https 直链（多连接分片加速）和 magnet 磁力链接（当前版本磁力引擎未就绪，只能解析）。")
+                }
+                if let error {
+                    Section { Text(error).foregroundStyle(.red) }
+                }
+            }
+            .navigationTitle("新建下载")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("开始下载") {
+                        if let message = manager.add(link: link) {
+                            error = message
+                        } else {
+                            dismiss()
+                        }
+                    }
+                    .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .onAppear {
+                if link.isEmpty, let hint = manager.clipboardHint { link = hint }
+            }
+        }
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject var manager: DownloadManager
+    @Environment(\.dismiss) private var dismiss
+    @State private var threads: Int = 8
+    @State private var maxTasks: Int = 2
+    @State private var backgroundMode: Bool = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Stepper("下载线程数：\(threads)", value: $threads, in: 1...32)
+                    Stepper("同时下载任务：\(maxTasks)", value: $maxTasks, in: 1...5)
+                } header: {
+                    Text("加速")
+                } footer: {
+                    Text("线程越多分片并行连接越多，一般 8 线程足够；服务器限速或不稳定时可调小。新任务生效。")
+                }
+                Section {
+                    Toggle("后台下载（单连接）", isOn: $backgroundMode)
+                } footer: {
+                    Text("分片加速在前台下载最快，切后台会被系统暂停（回来自动可继续）。开启后台下载后改用系统后台单连接，锁屏也能下，但速度慢一些。服务器不支持分片时会自动用后台单连接。")
+                }
+                Section {
+                    LabeledContent("版本", value: "1.0.0")
+                    Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力链接当前版本只能解析 infohash，引擎未就绪。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } header: {
+                    Text("关于")
+                }
+            }
+            .navigationTitle("设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .onAppear {
+                threads = manager.threads
+                maxTasks = manager.maxTasks
+                backgroundMode = manager.backgroundMode
+            }
+            .onChange(of: threads) { _, value in manager.threads = value }
+            .onChange(of: maxTasks) { _, value in manager.maxTasks = value }
+            .onChange(of: backgroundMode) { _, value in manager.backgroundMode = value }
+        }
+    }
+}
