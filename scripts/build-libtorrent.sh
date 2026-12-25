@@ -27,6 +27,7 @@ fi
 echo "✅ libtorrent $LT_TAG @ $ACTUAL"
 # 静态库 + hidden visibility 会让符号对链接器不可见，改 default
 sed -i '' 's/CXX_VISIBILITY_PRESET "hidden"/CXX_VISIBILITY_PRESET "default"/' "$SRC/CMakeLists.txt"
+grep VISIBILITY "$SRC/CMakeLists.txt"
 
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 cmake -S "$SRC" -B build/libtorrent-build -G Ninja \
@@ -49,7 +50,7 @@ cmake -S "$SRC" -B build/libtorrent-build -G Ninja \
   -Dbuild_examples=OFF \
   -Dbuild_tools=OFF \
   -Dpython-bindings=OFF \
-  -DCMAKE_CXX_FLAGS="-Wno-deprecated-declarations"
+  -DCMAKE_CXX_FLAGS="-Wno-deprecated-declarations -fvisibility=default"
 cmake --build build/libtorrent-build -j "$(sysctl -n hw.ncpu)"
 cmake --install build/libtorrent-build
 
