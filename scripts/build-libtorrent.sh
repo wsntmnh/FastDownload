@@ -25,6 +25,8 @@ if [ "$ACTUAL" != "$LT_COMMIT" ]; then
   exit 1
 fi
 echo "✅ libtorrent $LT_TAG @ $ACTUAL"
+# 静态库 + hidden visibility 会让符号对链接器不可见，改 default
+sed -i '' 's/CXX_VISIBILITY_PRESET "hidden"/CXX_VISIBILITY_PRESET "default"/' "$SRC/CMakeLists.txt"
 
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 cmake -S "$SRC" -B build/libtorrent-build -G Ninja \
@@ -56,4 +58,5 @@ mkdir -p "$OUT/include"
 cp -R "$BOOST_PREFIX/include/boost" "$OUT/include/"
 echo "$LT_COMMIT" > "$OUT/.commit"
 ls -lh "$OUT/lib/libtorrent-rasterbar.a"
+nm -g "$OUT/lib/libtorrent-rasterbar.a" 2>/dev/null | grep -c "session_params" || true
 echo "✅ libtorrent 静态库就绪"
