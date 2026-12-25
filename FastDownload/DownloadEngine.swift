@@ -19,6 +19,7 @@ final class DownloadManager: NSObject, ObservableObject {
     private var speedTimer: Timer?
     private var lastSample: [UUID: (Date, Int64)] = [:]
     private var saveCounter = 0
+    private var torrentTasks: [UUID: TorrentTask] = [:]
 
     private final class SegmentContext {
         let itemID: UUID
@@ -60,17 +61,30 @@ final class DownloadManager: NSObject, ObservableObject {
     // MARK: - 新建
 
     func add(link raw: String) -> String? {
-        let link = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !link.isEmpty else { return "链接为空" }
-        if link.lowercased().hasPrefix("magnet:") {
-            guard let info = MagnetInfo.parse(link) else { return "磁力链接格式不对" }
-            let name = info.name ?? "磁力 \(info.hash.prefix(8))"
-            let item = DownloadItem(urlString: link, fileName: DownloadStore.sanitize(name), state: .magnet)
-            item.message = "infohash：\(info.hash)\nTracker \(info.trackers.count) 个。当前版本磁力引擎未就绪，暂不能下载磁力；HTTP 直链可多线程加速下载。"
-            items.insert(item, at: 0)
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "链接为空" }
+        // 一段文本里多个 magnet 自动拆成多个任务
+        let magnets = Self.extractMagnets(text)
+        if !magnets.isEmpty {
+            var added = 0
+            for magnet in magnets {
+                guard let info = MagnetInfo.parse(magnet),
+                      TorrentUtil.hashData(from: info.hash) != nil else { continue }
+                if items.contains(where: { $0.urlString == magnet && $0.state != .finished }) { continue }
+                let name = info.name ?? "磁力 \(info.hash.prefix(8))"
+                let taken = Set(items.map(\.fileName))
+                let item = DownloadItem(urlString: magnet,
+                                        fileName: DownloadStore.uniqueName(name, taken: taken),
+                                        state: .waiting)
+                item.message = "磁力下载准备中…"
+                items.insert(item, at: 0)
+                added += 1
+            }
             persist()
-            return nil
+            pumpQueue()
+            return added == 0 ? "磁力链接格式不对或已在列表中" : nil
         }
+        let link = text
         guard let url = URL(string: link),
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             return "只支持 http/https 直链和 magnet 磁力链接"
@@ -85,11 +99,20 @@ final class DownloadManager: NSObject, ObservableObject {
         return nil
     }
 
+    static func extractMagnets(_ text: String) -> [String] {
+        guard let regex = try? NSRegularExpression(
+            pattern: "magnet:\\?[^\\s\"']+", options: [.caseInsensitive]) else { return [] }
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.matches(in: text, range: range).compactMap {
+            Range($0.range, in: text).map { String(text[$0]) }
+        }
+    }
+
     func checkClipboard() {
         guard let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
               !text.isEmpty, text.count < 4096 else { return }
         let lower = text.lowercased()
-        guard lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("magnet:?") else { return }
+        guard lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.contains("magnet:?") else { return }
         if items.contains(where: { $0.urlString == text }) { return }
         clipboardHint = text
     }
@@ -97,6 +120,7 @@ final class DownloadManager: NSObject, ObservableObject {
     // MARK: - 控制
 
     func pause(_ item: DownloadItem) {
+        if let task = torrentTasks.removeValue(forKey: item.id) { task.stop() }
         if let session = chunkSessions[item.id] {
             session.invalidateAndCancel()
             chunkSessions[item.id] = nil
@@ -116,6 +140,13 @@ final class DownloadManager: NSObject, ObservableObject {
         pumpQueue()
     }
 
+    func resumeMagnet(_ item: DownloadItem) {
+        item.state = .waiting
+        item.message = ""
+        persist()
+        pumpQueue()
+    }
+
     func resume(_ item: DownloadItem) {
         guard item.state == .paused || item.state == .failed else { return }
         item.state = .waiting
@@ -125,8 +156,11 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 
     func cancelAndDelete(_ item: DownloadItem) {
+        let wasFinished = item.state == .finished
         pause(item)
+        TorrentTask(itemID: item.id, infoHash: Data(), trackers: [], partURL: item.partURL).cleanupCaches()
         try? FileManager.default.removeItem(at: item.partURL)
+        if wasFinished { try? FileManager.default.removeItem(at: item.finalURL) }
         if item.state == .finished {
             try? FileManager.default.removeItem(at: item.finalURL)
         }
@@ -153,6 +187,10 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 
     private func start(_ item: DownloadItem) {
+        if item.urlString.lowercased().hasPrefix("magnet:") {
+            startTorrent(item)
+            return
+        }
         guard let url = URL(string: item.urlString) else {
             item.state = .failed
             item.message = "链接无效"
@@ -244,6 +282,112 @@ final class DownloadManager: NSObject, ObservableObject {
             return rest.trimmingCharacters(in: CharacterSet(charactersIn: " \""))
         }
         return nil
+    }
+
+
+    // MARK: - 磁力下载
+
+    private func startTorrent(_ item: DownloadItem) {
+        guard let info = MagnetInfo.parse(item.urlString),
+              let hash = TorrentUtil.hashData(from: info.hash) else {
+            item.state = .failed
+            item.message = "磁力链接格式不对"
+            persist(); pumpQueue()
+            return
+        }
+        item.state = .downloading
+        item.message = "寻找 peer…"
+        lastSample[item.id] = (Date(), item.downloadedBytes)
+        let task = TorrentTask(itemID: item.id, infoHash: hash,
+                               trackers: info.trackers, partURL: item.partURL)
+        torrentTasks[item.id] = task
+        task.onProgress = { [weak self, weak item] downloaded, total, peers, message in
+            DispatchQueue.main.async {
+                guard let item, item.state == .downloading else { return }
+                if total > 0 { item.totalBytes = total }
+                item.downloadedBytes = max(item.downloadedBytes, downloaded)
+                item.peerCount = peers
+                item.message = message
+                _ = self
+            }
+        }
+        task.onMetadata = { [weak self, weak item] name, total in
+            DispatchQueue.main.async {
+                guard let self, let item else { return }
+                item.totalBytes = total
+                if item.downloadedBytes == 0 {
+                    let taken = Set(self.items.filter { $0.id != item.id }.map(\.fileName))
+                    item.fileName = DownloadStore.uniqueName(name, taken: taken)
+                }
+                self.persist()
+            }
+        }
+        task.onFinish = { [weak self, weak item] torrentInfo in
+            DispatchQueue.main.async {
+                guard let self, let item else { return }
+                self.torrentTasks.removeValue(forKey: item.id)
+                self.finishTorrent(item, info: torrentInfo)
+            }
+        }
+        task.onFail = { [weak self, weak item] message in
+            DispatchQueue.main.async {
+                guard let self, let item else { return }
+                item.state = .failed
+                item.message = message
+                self.torrentTasks.removeValue(forKey: item.id)
+                self.persist(); self.pumpQueue()
+            }
+        }
+        task.start()
+        persist()
+    }
+
+    private func finishTorrent(_ item: DownloadItem, info: TorrentInfo) {
+        let fm = FileManager.default
+        do {
+            if info.isMulti {
+                let folder = item.finalURL
+                try? fm.removeItem(at: folder)
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                let source = try FileHandle(forReadingFrom: item.partURL)
+                var offset: Int64 = 0
+                for file in info.files {
+                    let safePath = file.path.map { DownloadStore.sanitize($0) }
+                    var dest = folder
+                    for component in safePath { dest.appendPathComponent(component) }
+                    try fm.createDirectory(at: dest.deletingLastPathComponent(),
+                                           withIntermediateDirectories: true)
+                    fm.createFile(atPath: dest.path, contents: nil)
+                    let out = try FileHandle(forWritingTo: dest)
+                    var remaining = file.length
+                    try source.seek(toOffset: UInt64(offset))
+                    while remaining > 0 {
+                        let chunk = try source.read(upToCount: Int(min(Int64(1 << 20), remaining))) ?? Data()
+                        if chunk.isEmpty { break }
+                        try out.write(contentsOf: chunk)
+                        remaining -= Int64(chunk.count)
+                    }
+                    try out.close()
+                    offset += file.length
+                }
+                try source.close()
+                try? fm.removeItem(at: item.partURL)
+            } else {
+                try? fm.removeItem(at: item.finalURL)
+                try fm.moveItem(at: item.partURL, to: item.finalURL)
+            }
+            item.state = .finished
+            item.totalBytes = info.totalBytes
+            item.downloadedBytes = info.totalBytes
+            item.speed = 0
+            item.peerCount = 0
+            item.message = "已保存到文件 App「极速下载」文件夹"
+        } catch {
+            item.state = .failed
+            item.message = "保存文件失败：\(error.localizedDescription)"
+        }
+        persist()
+        pumpQueue()
     }
 
     // MARK: - 分片下载
