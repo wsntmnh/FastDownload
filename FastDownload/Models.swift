@@ -59,6 +59,7 @@ final class DownloadItem: ObservableObject, Identifiable, Codable {
     @Published var downloadedBytes: Int64
     @Published var speed: Double = 0 // bytes per second
     @Published var message: String = ""
+    @Published var peerCount: Int = 0
     var segments: [Segment] = []
     var supportsRange: Bool = false
     var resumeData: Data?
