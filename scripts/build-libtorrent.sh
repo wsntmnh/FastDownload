@@ -45,7 +45,6 @@ cmake -S "$SRC" -B build/libtorrent-build -G Ninja \
   -DBUILD_SHARED_LIBS=OFF \
   -Dencryption=ON \
   -Ddht=ON \
-  -Ddeprecated-functions=OFF \
   -Dbuild_tests=OFF \
   -Dbuild_examples=OFF \
   -Dbuild_tools=OFF \
