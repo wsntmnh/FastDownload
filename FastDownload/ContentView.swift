@@ -217,7 +217,11 @@ struct AddDownloadView: View {
                 }
             }
             .onAppear {
-                if link.isEmpty, let hint = manager.clipboardHint { link = hint }
+                if link.isEmpty, let text = UIPasteboard.general.string?
+                    .trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+                   text.lowercased().contains("magnet:?") || text.lowercased().hasPrefix("http") {
+                    link = text
+                }
             }
         }
     }
