@@ -193,7 +193,7 @@ struct AddDownloadView: View {
                 } header: {
                     Text("下载链接")
                 } footer: {
-                    Text("支持 http/https 直链（多连接分片加速）和 magnet 磁力链接（DHT+Tracker 找 peer 真下载）。一段文本里多个磁力链接会自动拆成多个任务。")
+                    Text("支持 http/https 直链（多连接分片加速）、magnet 磁力（DHT+Tracker+PEX 加速）和 thunder 迅雷链接（自动解码）。一段文本里多个磁力链接会自动拆成多个任务。")
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }
@@ -219,7 +219,7 @@ struct AddDownloadView: View {
             .onAppear {
                 if link.isEmpty, let text = UIPasteboard.general.string?
                     .trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
-                   text.lowercased().contains("magnet:?") || text.lowercased().hasPrefix("http") {
+                   text.lowercased().contains("magnet:?") || text.lowercased().contains("thunder://") || text.lowercased().hasPrefix("http") {
                     link = text
                 }
             }
