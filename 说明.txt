@@ -6,6 +6,6 @@ bundle：com.shidongliang.fastdownload
 功能：
 - 粘贴 http/https 直链新建下载，多连接分片并行加速（默认 8 线程，设置可调 1-32），Range 分片、断点续传、暂停/继续/取消，实时速度/进度/剩余时间。
 - 服务器不支持 Range 时自动改后台单连接；设置里也可强制后台下载（单连接，锁屏能下，分片加速需前台）。
-- 磁力链接：纯 Swift BT 引擎真下载（DHT+UDP/HTTP Tracker 找 peer、ut_metadata 取种子信息、分片 SHA1 校验、断点续传、多文件整包）；一段文本多个磁力自动拆任务。
+- 磁力链接：纯 Swift BT 引擎真下载（DHT+UDP/HTTP Tracker 找 peer、ut_metadata 取种子信息、分片 SHA1 校验、断点续传、多文件整包）；一段文本多个磁力自动拆任务；thunder 迅雷链接自动解码；磁力加速 DHT+PEX+LSD+内置 Tracker。
 - 下载列表显示进度/速度/大小/状态；完成文件可打开/分享/删除，存 Documents 并开启文件共享，「文件」App 里可见。
 - 打开软件自动读取剪贴板 magnet/http 链接建任务，点新建自动填入；设置可调线程数和同时下载任务数。
