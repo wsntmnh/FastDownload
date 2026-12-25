@@ -105,9 +105,11 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
     // 恢复 DHT 路由表等状态，下次打开找 peer 快很多
     auto saved = readFile(_statePath);
     if (!saved.empty()) {
-        lt::error_code ec;
-        params = lt::read_session_params(lt::span<char const>(saved.data(), saved.size()), ec);
-        if (ec) params = lt::session_params();
+        try {
+            params = lt::read_session_params(lt::span<char const>(saved.data(), saved.size()));
+        } catch (...) {
+            params = lt::session_params();
+        }
     }
     params.settings = pack;
     _session = std::make_unique<lt::session>(params);
