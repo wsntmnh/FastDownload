@@ -18,7 +18,7 @@ echo "boost: $BOOST_PREFIX"
 
 SRC="build/libtorrent-src"
 rm -rf "$SRC"
-git clone --depth 1 --branch "$LT_TAG" https://github.com/arvidn/libtorrent.git "$SRC"
+git clone --depth 1 --recurse-submodules --shallow-submodules --branch "$LT_TAG" https://github.com/arvidn/libtorrent.git "$SRC"
 ACTUAL="$(git -C "$SRC" rev-parse HEAD)"
 if [ "$ACTUAL" != "$LT_COMMIT" ]; then
   echo "❌ libtorrent commit 不符：$ACTUAL != $LT_COMMIT"
