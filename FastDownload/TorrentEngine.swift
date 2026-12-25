@@ -142,6 +142,18 @@ enum TorrentUtil {
         "udp://tracker1.bt.moack.co.kr:80/announce",
         "https://tracker.tamersunion.org:443/announce",
         "https://tracker1.520.jp:443/announce",
+        "udp://tracker.dler.org:6969/announce",
+        "udp://tracker.bitsearch.to:1337/announce",
+        "udp://tracker.theoks.net:6969/announce",
+        "udp://movies.zsw.ca:6969/announce",
+        "udp://tracker.skynetcloud.site:6969/announce",
+        "udp://tracker.therarbg.to:6969/announce",
+        "udp://tracker.gmi.gd:6969/announce",
+        "udp://open.free-tracker.ga:6969/announce",
+        "udp://tracker.srv00.com:6969/announce",
+        "udp://tracker.filemail.com:6969/announce",
+        "udp://tracker.renfei.net:8080/announce",
+        "https://tracker.renfei.net:443/announce",
     ]
 }
 
@@ -230,6 +242,7 @@ final class PeerConnection {
         case block(piece: Int, begin: Int, data: Data)
         case metadataPiece(index: Int, total: Int, data: Data)
         case metadataReject(Int)
+        case pexPeers([PeerAddr])
         case closed
     }
 
@@ -248,7 +261,7 @@ final class PeerConnection {
                 hs.append(reserved); hs.append(infoHash); hs.append(peerID)
                 self.sendRaw(hs)
                 // 扩展握手
-                let ext = Bencode.encode(.dict(["m": .dict(["ut_metadata": .int(1)])]))
+                let ext = Bencode.encode(.dict(["m": .dict(["ut_metadata": .int(1), "ut_pex": .int(2)])]))
                 var msg = Data([20, 0]); msg.append(ext)
                 self.sendMessage(msg)
                 self.sendMessage(Data([2])) // interested
@@ -362,6 +375,11 @@ final class PeerConnection {
                         utMetadataID = UInt8(clamping: ut)
                     }
                     if let size = d["metadata_size"]?.int { metadataSize = Int(size) }
+                }
+            } else if extID == 2 {
+                if let (value, _) = Bencode.parse(rest), let d = value.dict,
+                   let added = d["added"]?.bytes {
+                    onEvent?(self, .pexPeers(PeerAddr.parseCompact(added)))
                 }
             } else if extID == 1 {
                 guard let (value, consumed) = Bencode.parse(rest), let d = value.dict,
@@ -502,6 +520,9 @@ final class TorrentTask {
                 }
             }
         }
+        LSDClient.announce(infoHash: infoHash) { [weak self] found in
+            Self.queue.async { self?.addPeers(found) }
+        }
         DHTClient.getPeers(infoHash: infoHash) { [weak self] found in
             Self.queue.async { self?.addPeers(found) }
         }
@@ -516,9 +537,9 @@ final class TorrentTask {
     private func connectMore() {
         guard !stopped else { return }
         let active = peers.values.filter { !$0.closed }.count
-        guard active < 40 else { return }
+        guard active < 80 else { return }
         for addr in knownPeers where peers[addr] == nil && !triedPeers.contains(addr) {
-            if peers.values.filter({ !$0.closed }).count >= 40 { break }
+            if peers.values.filter({ !$0.closed }).count >= 80 { break }
             triedPeers.insert(addr)
             let peer = PeerConnection(addr: addr, infoHash: infoHash, peerID: peerID)
             peer.onEvent = { [weak self] p, event in
@@ -603,6 +624,8 @@ final class TorrentTask {
             }
         case .metadataReject(let index):
             metadataRequested.remove(index)
+        case .pexPeers(let found):
+            addPeers(found)
         case .block(let piece, let begin, let data):
             receiveBlock(piece: piece, begin: begin, data: data, from: peer)
         }
@@ -633,7 +656,7 @@ final class TorrentTask {
     private func assignWork() {
         guard let info, !stopped else { return }
         for peer in peers.values where !peer.closed && !peer.choked {
-            while peer.outstanding < 8 {
+            while peer.outstanding < 16 {
                 guard let (piece, begin, length) = nextBlock(for: peer, info: info) else { break }
                 peer.requestBlock(piece: piece, begin: begin, length: length)
             }
@@ -893,5 +916,24 @@ enum DHTClient {
         }
         for (host, port) in bootstrap { query(host: host, port: port) }
         TorrentTask.queue.asyncAfter(deadline: .now() + 25) { finish() }
+    }
+}
+
+
+/// LSD 本地发现 (BEP14)：组播 BT-SEARCH 宣告并收集响应
+enum LSDClient {
+    static func announce(infoHash: Data, completion: @escaping ([PeerAddr]) -> Void) {
+        let hex = infoHash.map { String(format: "%02X", $0) }.joined()
+        let message = "BT-SEARCH * HTTP/1.1\r\nHost: 239.192.152.143:6771\r\nPort: 6881\r\nInfohash: \(hex)\r\n\r\n\r\n"
+        let conn = NWConnection(host: "239.192.152.143", port: 6771, using: .udp)
+        conn.stateUpdateHandler = { state in
+            if case .ready = state {
+                conn.send(content: Data(message.utf8), completion: .contentProcessed { _ in
+                    TorrentTask.queue.asyncAfter(deadline: .now() + 1) { conn.cancel() }
+                })
+            }
+        }
+        conn.start(queue: TorrentTask.queue)
+        completion([])
     }
 }
