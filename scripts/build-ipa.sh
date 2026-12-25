@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 echo "=== libtorrent archive check ==="
 file build/libtorrent/lib/libtorrent-rasterbar.a || true
-mkdir -p /tmp/archeck && cd /tmp/archeck && ar -x "$PWD/build/libtorrent/lib/libtorrent-rasterbar.a" session_params.cpp.o && file session_params.cpp.o && otool -hv session_params.cpp.o | head -5; cd "$PWD"
+ROOT="$PWD"; mkdir -p /tmp/archeck && (cd /tmp/archeck && ar -x "$ROOT/build/libtorrent/lib/libtorrent-rasterbar.a" session_params.cpp.o && file session_params.cpp.o && otool -hv session_params.cpp.o | head -5) || true
 echo "=== Build unit tests (compile check) ==="
 mkdir -p build
 if ! xcodebuild build-for-testing -project FastDownload.xcodeproj \
