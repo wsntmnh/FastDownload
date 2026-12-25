@@ -348,7 +348,7 @@
 				MARKETING_VERSION = 1.3.0;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/build/libtorrent/include";
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/build/libtorrent/lib";
-				OTHER_LDFLAGS = ("-lc++");
+				OTHER_LDFLAGS = ("-lc++", "-framework", "SystemConfiguration", "-framework", "CoreFoundation");
 				SWIFT_OBJC_BRIDGING_HEADER = "FastDownload/FastDownload-Bridging-Header.h";
 				PRODUCT_BUNDLE_IDENTIFIER = com.shidongliang.fastdownload;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -371,7 +371,7 @@
 				MARKETING_VERSION = 1.3.0;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/build/libtorrent/include";
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/build/libtorrent/lib";
-				OTHER_LDFLAGS = ("-lc++");
+				OTHER_LDFLAGS = ("-lc++", "-framework", "SystemConfiguration", "-framework", "CoreFoundation");
 				SWIFT_OBJC_BRIDGING_HEADER = "FastDownload/FastDownload-Bridging-Header.h";
 				PRODUCT_BUNDLE_IDENTIFIER = com.shidongliang.fastdownload;
 				PRODUCT_NAME = "$(TARGET_NAME)";
