@@ -15,7 +15,7 @@ struct ContentView: View {
                     ContentUnavailableView {
                         Label("还没有下载任务", systemImage: "arrow.down.circle")
                     } description: {
-                        Text("点右上角 + 粘贴 http/https 直链，\n多连接分片加速下载。")
+                        Text("点右上角 + 粘贴直链或磁力链接，\n多连接加速下载。")
                     }
                 } else {
                     List {
@@ -100,6 +100,7 @@ struct DownloadRow: View {
                     Text("\(DownloadStore.formatBytes(item.downloadedBytes)) / \(item.totalBytes > 0 ? DownloadStore.formatBytes(item.totalBytes) : "未知")")
                     Spacer()
                     if item.state == .downloading {
+                        if item.peerCount > 0 { Text("\(item.peerCount) peer") }
                         Text(DownloadStore.formatSpeed(item.speed))
                         if !item.etaText.isEmpty { Text(item.etaText) }
                     }
@@ -137,11 +138,7 @@ struct DownloadRow: View {
                         Label("删除", systemImage: "trash")
                     }
                 case .magnet:
-                    Button {
-                        if let info = MagnetInfo.parse(item.urlString) {
-                            UIPasteboard.general.string = info.hash
-                        }
-                    } label: { Label("复制 infohash", systemImage: "doc.on.doc") }
+                    Button { manager.resumeMagnet(item) } label: { Label("开始下载", systemImage: "play.fill") }
                     Button(role: .destructive) { manager.cancelAndDelete(item) } label: {
                         Label("删除", systemImage: "trash")
                     }
@@ -196,7 +193,7 @@ struct AddDownloadView: View {
                 } header: {
                     Text("下载链接")
                 } footer: {
-                    Text("支持 http/https 直链（多连接分片加速）和 magnet 磁力链接（当前版本磁力引擎未就绪，只能解析）。")
+                    Text("支持 http/https 直链（多连接分片加速）和 magnet 磁力链接（DHT+Tracker 找 peer 真下载）。一段文本里多个磁力链接会自动拆成多个任务。")
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }
@@ -250,8 +247,8 @@ struct SettingsView: View {
                     Text("分片加速在前台下载最快，切后台会被系统暂停（回来自动可继续）。开启后台下载后改用系统后台单连接，锁屏也能下，但速度慢一些。服务器不支持分片时会自动用后台单连接。")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.0.0")
-                    Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力链接当前版本只能解析 infohash，引擎未就绪。")
+                    LabeledContent("版本", value: "1.1.0")
+                    Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } header: {
