@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 echo "=== libtorrent archive check ==="
 file build/libtorrent/lib/libtorrent-rasterbar.a || true
-nm -g build/libtorrent/lib/libtorrent-rasterbar.a 2>/dev/null | grep -c session_params || true
+nm build/libtorrent/lib/libtorrent-rasterbar.a 2>/dev/null | grep session_params | head -5 || true
 echo "=== Build unit tests (compile check) ==="
 mkdir -p build
 if ! xcodebuild build-for-testing -project FastDownload.xcodeproj \
