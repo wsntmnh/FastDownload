@@ -181,7 +181,7 @@ final class DownloadManager: NSObject, ObservableObject {
     func cancelAndDelete(_ item: DownloadItem) {
         let wasFinished = item.state == .finished
         pause(item)
-        TorrentTask(itemID: item.id, infoHash: Data(), trackers: [], partURL: item.partURL).cleanupCaches()
+        TorrentTask(itemID: item.id, magnet: item.urlString).cleanupCaches(deleteFiles: true)
         try? FileManager.default.removeItem(at: item.partURL)
         if wasFinished { try? FileManager.default.removeItem(at: item.finalURL) }
         if item.state == .finished {
@@ -311,8 +311,7 @@ final class DownloadManager: NSObject, ObservableObject {
     // MARK: - 磁力下载
 
     private func startTorrent(_ item: DownloadItem) {
-        guard let info = MagnetInfo.parse(item.urlString),
-              let hash = TorrentUtil.hashData(from: info.hash) else {
+        guard MagnetInfo.parse(item.urlString) != nil else {
             item.state = .failed
             item.message = "磁力链接格式不对"
             persist(); pumpQueue()
@@ -321,17 +320,15 @@ final class DownloadManager: NSObject, ObservableObject {
         item.state = .downloading
         item.message = "寻找 peer…"
         lastSample[item.id] = (Date(), item.downloadedBytes)
-        let task = TorrentTask(itemID: item.id, infoHash: hash,
-                               trackers: info.trackers, partURL: item.partURL)
+        let task = TorrentTask(itemID: item.id, magnet: item.urlString)
         torrentTasks[item.id] = task
-        task.onProgress = { [weak self, weak item] downloaded, total, peers, message in
+        task.onProgress = { [weak item] downloaded, total, peers, message in
             DispatchQueue.main.async {
                 guard let item, item.state == .downloading else { return }
                 if total > 0 { item.totalBytes = total }
                 item.downloadedBytes = max(item.downloadedBytes, downloaded)
                 item.peerCount = peers
                 item.message = message
-                _ = self
             }
         }
         task.onMetadata = { [weak self, weak item] name, total in
@@ -345,11 +342,11 @@ final class DownloadManager: NSObject, ObservableObject {
                 self.persist()
             }
         }
-        task.onFinish = { [weak self, weak item] torrentInfo in
+        task.onFinish = { [weak self, weak item] name in
             DispatchQueue.main.async {
                 guard let self, let item else { return }
-                self.torrentTasks.removeValue(forKey: item.id)
-                self.finishTorrent(item, info: torrentInfo)
+                let task = self.torrentTasks.removeValue(forKey: item.id)
+                self.finishTorrent(item, task: task, torrentName: name)
             }
         }
         task.onFail = { [weak self, weak item] message in
@@ -365,43 +362,22 @@ final class DownloadManager: NSObject, ObservableObject {
         persist()
     }
 
-    private func finishTorrent(_ item: DownloadItem, info: TorrentInfo) {
+    private func finishTorrent(_ item: DownloadItem, task: TorrentTask?, torrentName: String) {
         let fm = FileManager.default
         do {
-            if info.isMulti {
-                let folder = item.finalURL
-                try? fm.removeItem(at: folder)
-                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-                let source = try FileHandle(forReadingFrom: item.partURL)
-                var offset: Int64 = 0
-                for file in info.files {
-                    let safePath = file.path.map { DownloadStore.sanitize($0) }
-                    var dest = folder
-                    for component in safePath { dest.appendPathComponent(component) }
-                    try fm.createDirectory(at: dest.deletingLastPathComponent(),
-                                           withIntermediateDirectories: true)
-                    fm.createFile(atPath: dest.path, contents: nil)
-                    let out = try FileHandle(forWritingTo: dest)
-                    var remaining = file.length
-                    try source.seek(toOffset: UInt64(offset))
-                    while remaining > 0 {
-                        let chunk = try source.read(upToCount: Int(min(Int64(1 << 20), remaining))) ?? Data()
-                        if chunk.isEmpty { break }
-                        try out.write(contentsOf: chunk)
-                        remaining -= Int64(chunk.count)
-                    }
-                    try out.close()
-                    offset += file.length
-                }
-                try source.close()
-                try? fm.removeItem(at: item.partURL)
-            } else {
+            // libtorrent 下到任务独立目录，完成移到 Documents 根目录
+            let saveDir = task?.saveDir
+                ?? DownloadStore.documents.appendingPathComponent(".torrent-\(item.id.uuidString)")
+            let source = saveDir.appendingPathComponent(torrentName)
+            if fm.fileExists(atPath: source.path) {
+                let taken = Set(items.filter { $0.id != item.id }.map(\.fileName))
+                item.fileName = DownloadStore.uniqueName(torrentName, taken: taken)
                 try? fm.removeItem(at: item.finalURL)
-                try fm.moveItem(at: item.partURL, to: item.finalURL)
+                try fm.moveItem(at: source, to: item.finalURL)
             }
+            try? fm.removeItem(at: saveDir)
             item.state = .finished
-            item.totalBytes = info.totalBytes
-            item.downloadedBytes = info.totalBytes
+            item.downloadedBytes = item.totalBytes
             item.speed = 0
             item.peerCount = 0
             item.message = "已保存到文件 App「极速下载」文件夹"
