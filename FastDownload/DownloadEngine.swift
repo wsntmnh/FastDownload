@@ -61,8 +61,9 @@ final class DownloadManager: NSObject, ObservableObject {
     // MARK: - 新建
 
     func add(link raw: String) -> String? {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "链接为空" }
+        if let decoded = Self.decodeThunder(text) { text = decoded }
         // 一段文本里多个 magnet 自动拆成多个任务
         let magnets = Self.extractMagnets(text)
         if !magnets.isEmpty {
@@ -87,7 +88,7 @@ final class DownloadManager: NSObject, ObservableObject {
         let link = text
         guard let url = URL(string: link),
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
-            return "只支持 http/https 直链和 magnet 磁力链接"
+            return "只支持 http/https 直链、magnet 磁力、thunder 迅雷链接"
         }
         var name = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
         if name.isEmpty || name == "/" { name = "download.bin" }
@@ -97,6 +98,22 @@ final class DownloadManager: NSObject, ObservableObject {
         persist()
         pumpQueue()
         return nil
+    }
+
+    /// thunder:// 是 base64(AA + 真实链接 + ZZ)
+    static func decodeThunder(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("thunder://") else { return nil }
+        var payload = String(trimmed.dropFirst("thunder://".count))
+        if let end = payload.firstIndex(where: { $0.isWhitespace }) {
+            payload = String(payload[..<end])
+        }
+        payload = payload.removingPercentEncoding ?? payload
+        guard let data = Data(base64Encoded: payload),
+              var decoded = String(data: data, encoding: .utf8) else { return nil }
+        if decoded.hasPrefix("AA") { decoded.removeFirst(2) }
+        if decoded.hasSuffix("ZZ") { decoded.removeLast(2) }
+        return decoded
     }
 
     static func extractMagnets(_ text: String) -> [String] {
@@ -113,7 +130,7 @@ final class DownloadManager: NSObject, ObservableObject {
               !text.isEmpty, text.count < 8192 else { return }
         let lower = text.lowercased()
         let magnets = Self.extractMagnets(text)
-        let isHTTP = lower.hasPrefix("http://") || lower.hasPrefix("https://")
+        let isHTTP = lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.contains("thunder://")
         guard !magnets.isEmpty || isHTTP else { return }
         // 已建过任务的不重复建
         let links = magnets.isEmpty ? [text] : magnets
