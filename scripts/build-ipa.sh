@@ -3,7 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 echo "=== libtorrent archive check ==="
 file build/libtorrent/lib/libtorrent-rasterbar.a || true
-xcodebuild -project FastDownload.xcodeproj -scheme FastDownload -configuration Debug -showBuildSettings 2>/dev/null | grep -E 'OTHER_LDFLAGS|HEADER_SEARCH|BRIDGING' || true
+ar -t build/libtorrent/lib/libtorrent-rasterbar.a | wc -l
+nm build/libtorrent/lib/libtorrent-rasterbar.a 2>/dev/null | grep ' T ' | grep -c libtorrent || true
+nm build/libtorrent/lib/libtorrent-rasterbar.a 2>/dev/null | grep 'session_paramsC1Ev' || true
 echo "=== Build unit tests (compile check) ==="
 mkdir -p build
 if ! xcodebuild build-for-testing -project FastDownload.xcodeproj \
