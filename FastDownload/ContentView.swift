@@ -251,7 +251,13 @@ struct SettingsView: View {
                     Text("分片加速在前台下载最快，切后台会被系统暂停（回来自动可继续）。开启后台下载后改用系统后台单连接，锁屏也能下，但速度慢一些。服务器不支持分片时会自动用后台单连接。")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.1.0")
+                    Text("磁力链接本身没有服务器文件，不能直接变直链。所谓「转直链/离线下载」是别人服务器先把文件下好缓存，再给你 HTTP 直链——需要对方服务器和会员，没有免费稳定的公开服务，本软件不接来路不明的缓存站（有丢文件/隐私风险）。")
+                    Text("本软件的做法：磁力用 libtorrent 引擎加速找节点下载；如果种子自带 web seed 直链源（BEP19），会自动用 HTTP 直链拉数据，速度接近直链。")
+                } header: {
+                    Text("磁力转直链")
+                }
+                Section {
+                    LabeledContent("版本", value: "1.3.0")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
