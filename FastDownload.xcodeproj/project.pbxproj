@@ -11,6 +11,7 @@
 		82A5CA08CF9844E9A66FF430 /* FastDownload.app in Frameworks */ = {isa = PBXBuildFile; };
 		8E4E9B8652B649CCAF5409DA /* FastDownloadTests.xctest in Embed App Extensions */ = {isa = PBXBuildFile; };
 		DC45923AEC3340019B4B5248 /* FastDownloadTests.xctest in Frameworks */ = {isa = PBXBuildFile; };
+		AA11BB22CC33DD44EE55FF66 /* libtorrent-rasterbar.a in Frameworks */ = {isa = PBXBuildFile; fileRef = AA11BB22CC33DD44EE55FF77 /* libtorrent-rasterbar.a */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -30,11 +31,16 @@
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
+/* Begin PBXFileReference section */
+		AA11BB22CC33DD44EE55FF77 /* libtorrent-rasterbar.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = "libtorrent-rasterbar.a"; path = "build/libtorrent/lib/libtorrent-rasterbar.a"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
 /* Begin PBXFrameworksBuildPhase section */
 		826269D7819949A4B4BD860F /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AA11BB22CC33DD44EE55FF66 /* libtorrent-rasterbar.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -53,6 +59,7 @@
 			children = (
 				89B89D5355B3481CBAB2DD80 /* FastDownload */,
 				752D46EA349A401E86F30B35 /* FastDownloadTests */,
+				AA11BB22CC33DD44EE55FF77 /* libtorrent-rasterbar.a */,
 				C8B56E991F9C489ABA80E214 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -341,7 +348,7 @@
 				MARKETING_VERSION = 1.3.0;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/build/libtorrent/include";
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/build/libtorrent/lib";
-				OTHER_LDFLAGS = ("-all_load", "$(SRCROOT)/build/libtorrent/lib/libtorrent-rasterbar.a", "-lc++");
+				OTHER_LDFLAGS = ("-lc++");
 				SWIFT_OBJC_BRIDGING_HEADER = "FastDownload/FastDownload-Bridging-Header.h";
 				PRODUCT_BUNDLE_IDENTIFIER = com.shidongliang.fastdownload;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -364,7 +371,7 @@
 				MARKETING_VERSION = 1.3.0;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/build/libtorrent/include";
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/build/libtorrent/lib";
-				OTHER_LDFLAGS = ("-all_load", "$(SRCROOT)/build/libtorrent/lib/libtorrent-rasterbar.a", "-lc++");
+				OTHER_LDFLAGS = ("-lc++");
 				SWIFT_OBJC_BRIDGING_HEADER = "FastDownload/FastDownload-Bridging-Header.h";
 				PRODUCT_BUNDLE_IDENTIFIER = com.shidongliang.fastdownload;
 				PRODUCT_NAME = "$(TARGET_NAME)";
