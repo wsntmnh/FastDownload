@@ -11,7 +11,7 @@ if ! xcodebuild build-for-testing -project FastDownload.xcodeproj \
   -configuration Debug \
   -sdk iphoneos \
   -derivedDataPath build/dd-test \
-  CODE_SIGNING_ALLOWED=NO \
+  CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
   > build/test-build.log 2>&1; then
@@ -26,7 +26,7 @@ xcodebuild -project FastDownload.xcodeproj \
   -configuration Release \
   -sdk iphoneos \
   -derivedDataPath build/dd \
-  CODE_SIGNING_ALLOWED=NO \
+  CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
   build
