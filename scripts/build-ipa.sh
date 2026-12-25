@@ -3,8 +3,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 echo "=== libtorrent archive check ==="
 file build/libtorrent/lib/libtorrent-rasterbar.a || true
-xcrun clang++ -target arm64-apple-ios17.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -shared -force_load build/libtorrent/lib/libtorrent-rasterbar.a -o /tmp/lttest.dylib 2>&1 | head -20 || true
-ls -lh /tmp/lttest.dylib || true
 echo "=== Build unit tests (compile check) ==="
 mkdir -p build
 if ! xcodebuild build-for-testing -project FastDownload.xcodeproj \
