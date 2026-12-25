@@ -56,6 +56,7 @@ cmake --install build/libtorrent-build
 # 桥接层编译时需要 boost 头文件，一并放进 include
 mkdir -p "$OUT/include"
 cp -R "$BOOST_PREFIX/include/boost" "$OUT/include/"
+ranlib "$OUT/lib/libtorrent-rasterbar.a"
 echo "$LT_COMMIT" > "$OUT/.commit"
 ls -lh "$OUT/lib/libtorrent-rasterbar.a"
 nm -g "$OUT/lib/libtorrent-rasterbar.a" 2>/dev/null | grep -c "session_params" || true
