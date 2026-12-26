@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var showAdd = false
     @State private var showSettings = false
     @State private var previewURL: URL?
+    @State private var filter = 0
 
     var body: some View {
         NavigationStack {
@@ -44,8 +45,24 @@ struct ContentView: View {
                                 Text("剪贴板里的链接")
                             }
                         }
+                        Section {
+                            Picker("分类", selection: $filter) {
+                                Text("全部").tag(0); Text("下载中").tag(1)
+                                Text("等待").tag(2); Text("已完成").tag(3); Text("失败").tag(4)
+                            }.pickerStyle(.segmented)
+                            let totalSpeed = manager.items.filter{ $0.state == .downloading }.reduce(0){ $0 + $1.speed }
+                            if totalSpeed > 0 { Text("总速度 \(DownloadStore.formatSpeed(totalSpeed))").font(.footnote).foregroundStyle(.secondary) }
+                        }
                         Section("下载任务") {
-                            ForEach(manager.items) { item in
+                            ForEach(manager.items.filter { item in
+                                switch filter {
+                                case 1: return item.state == .downloading || item.state == .magnet || item.state == .probing
+                                case 2: return item.state == .waiting || item.state == .paused
+                                case 3: return item.state == .finished
+                                case 4: return item.state == .failed
+                                default: return true
+                                }
+                            }) { item in
                                 DownloadRow(item: item, previewURL: $previewURL)
                             }
                         }
@@ -257,7 +274,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.3.0")
+                    LabeledContent("版本", value: "1.4.0")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
