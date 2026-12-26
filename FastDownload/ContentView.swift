@@ -50,7 +50,7 @@ struct ContentView: View {
                                 Text("全部").tag(0); Text("下载中").tag(1)
                                 Text("等待").tag(2); Text("已完成").tag(3); Text("失败").tag(4)
                             }.pickerStyle(.segmented)
-                            let totalSpeed = manager.items.filter{ $0.state == .downloading }.reduce(0){ $0 + $1.speed }
+                            let totalSpeed = manager.items.filter{ $0.state == .downloading }.reduce(0.0){ $0 + $1.speed }
                             if totalSpeed > 0 { Text("总速度 \(DownloadStore.formatSpeed(totalSpeed))").font(.footnote).foregroundStyle(.secondary) }
                         }
                         Section("下载任务") {
