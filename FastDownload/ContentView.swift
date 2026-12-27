@@ -652,7 +652,7 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
         let w: Int32 = 640
         let h: Int32 = size.width > 0 ? max(2, Int32(640 * size.height / size.width)) : 360
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("pip-frame.jpg").path
-        let seconds = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+        let seconds = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         { [weak self] in
             player.saveVideoSnapshot(at: path, withWidth: w, andHeight: h)
             guard let self, let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
@@ -701,7 +701,7 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
     func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool { !(player?.isPlaying ?? false) }
     func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
     func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval skipInterval: CMTime, completion: @escaping () -> Void) {
-        let delta = Int32(skipInterval.seconds)
+        let delta = Int32(CMTimeGetSeconds(skipInterval))
         if delta >= 0 { player?.jumpForward(delta) } else { player?.jumpBackward(-delta) }
         completion()
     }
