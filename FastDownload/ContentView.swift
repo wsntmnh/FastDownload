@@ -1,5 +1,6 @@
 import SwiftUI
 import QuickLook
+import AVKit
 
 struct ContentView: View {
     @EnvironmentObject var manager: DownloadManager
@@ -131,6 +132,10 @@ struct DownloadRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            if item.peerCount > 0 || item.state == .magnet {
+                Text("种子：\(item.peerCount) peer · \(DownloadStore.formatSpeed(item.speed)) · \(Int(item.progress * 100))%")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if !item.message.isEmpty {
                 Text(item.message)
                     .font(.caption)
@@ -140,6 +145,7 @@ struct DownloadRow: View {
                 switch item.state {
                 case .downloading, .probing:
                     Button { manager.pause(item) } label: { Label("暂停", systemImage: "pause.fill") }
+                    Button { previewURL = item.partURL } label: { Label("边下边看", systemImage: "play.rectangle.fill") }
                     Button(role: .destructive) { manager.cancelAndDelete(item) } label: {
                         Label("取消", systemImage: "xmark")
                     }
@@ -149,7 +155,7 @@ struct DownloadRow: View {
                         Label("删除", systemImage: "trash")
                     }
                 case .finished:
-                    Button { previewURL = item.finalURL } label: { Label("打开", systemImage: "eye") }
+                    Button { previewURL = item.finalURL } label: { Label("播放", systemImage: "play.rectangle.fill") }
                     ShareLink(item: item.finalURL) { Label("分享", systemImage: "square.and.arrow.up") }
                     Button(role: .destructive) { manager.deleteFinishedFile(item) } label: {
                         Label("删除", systemImage: "trash")
@@ -274,7 +280,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.4.0")
+                    LabeledContent("版本", value: "1.5.0")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
