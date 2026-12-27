@@ -403,7 +403,7 @@ final class DownloadManager: NSObject, ObservableObject {
     // MARK: - 分片下载
 
     private func startChunked(_ item: DownloadItem, url: URL) {
-        let threadCount = max(1, min(32, threads))
+        let threadCount = item.userAgent != nil ? 32 : max(1, min(32, threads))
         if item.segments.isEmpty {
             let segmentCount = max(threadCount, min(threadCount * 4, Int(max(1, item.totalBytes / (2 * 1024 * 1024)))))
             let size = (item.totalBytes + Int64(segmentCount) - 1) / Int64(segmentCount)
