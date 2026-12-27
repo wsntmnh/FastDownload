@@ -334,10 +334,12 @@ struct VLCPlayerView: View {
     @State private var showControls = true
     @Environment(\.dismiss) private var dismiss
     @State private var tick = 0
+    @State private var lastTap = Date()
     var body: some View {
         ZStack {
             VLCView(url: url, status: $status, player: $player, position: $position)
             VStack {
+                if showControls {
                 HStack { Spacer()
                     Menu {
                         Button("音轨") { showAudio = true }
@@ -347,6 +349,7 @@ struct VLCPlayerView: View {
                     } label: { Image(systemName: "gearshape.fill").font(.title).foregroundStyle(.white) }
                     Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white) } }
                     .padding()
+                }
                 Spacer()
                 if showControls {
                 HStack {
@@ -371,9 +374,9 @@ struct VLCPlayerView: View {
                         Button { player?.jumpForward(10) } label: { Image(systemName: "goforward.10").font(.title) }
                     }.foregroundStyle(.white).padding(.bottom, 8)
                 }
-            }.onTapGesture { showControls.toggle() }
+            }.onTapGesture { showControls.toggle(); lastTap = Date() }
         }.background(.black).ignoresSafeArea()
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in tick += 1; if let pl = player { position = Double(pl.position) } }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in tick += 1; if let pl = player { position = Double(pl.position) }; if Date().timeIntervalSince(lastTap) > 3 { showControls = false } }
         .confirmationDialog("音轨", isPresented: $showAudio) {
             ForEach(Array(((player?.audioTrackNames as? [String]) ?? []).enumerated()), id: \.offset) { i, name in
                 Button("音轨：\(name)") {
