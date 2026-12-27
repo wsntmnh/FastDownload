@@ -60,7 +60,7 @@ final class DownloadManager: NSObject, ObservableObject {
 
     // MARK: - 新建
 
-    func add(link raw: String) -> String? {
+    func add(link raw: String, userAgent: String? = nil, preferredName: String? = nil) -> String? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "链接为空" }
         if let decoded = Self.decodeThunder(text) { text = decoded }
@@ -90,10 +90,10 @@ final class DownloadManager: NSObject, ObservableObject {
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             return "只支持 http/https 直链、magnet 磁力、thunder 迅雷链接"
         }
-        var name = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
+        var name = preferredName ?? (url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent)
         if name.isEmpty || name == "/" { name = "download.bin" }
         let taken = Set(items.map(\.fileName))
-        let item = DownloadItem(urlString: link, fileName: DownloadStore.uniqueName(name, taken: taken))
+        let item = DownloadItem(urlString: link, fileName: DownloadStore.uniqueName(name, taken: taken)); item.userAgent = userAgent
         items.insert(item, at: 0)
         persist()
         pumpQueue()
@@ -226,6 +226,7 @@ final class DownloadManager: NSObject, ObservableObject {
         }
         // 探测 Range 支持和总大小：GET bytes=0-0
         var req = URLRequest(url: url)
+        if let ua = item.userAgent { req.setValue(ua, forHTTPHeaderField: "User-Agent") }
         req.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         req.timeoutInterval = 30
         let config = URLSessionConfiguration.ephemeral
@@ -440,6 +441,7 @@ final class DownloadManager: NSObject, ObservableObject {
             if segmentTasks.values.contains(where: { $0.itemID == item.id && $0.segmentIndex == index }) { continue }
             let from = segment.start + segment.done
             var req = URLRequest(url: url)
+            if let ua = item.userAgent { req.setValue(ua, forHTTPHeaderField: "User-Agent") }
             req.setValue("bytes=\(from)-\(segment.end)", forHTTPHeaderField: "Range")
             req.timeoutInterval = 60
             let task = session.dataTask(with: req)
@@ -484,7 +486,9 @@ final class DownloadManager: NSObject, ObservableObject {
             task = bgSession.downloadTask(withResumeData: resumeData)
             item.resumeData = nil
         } else {
-            task = bgSession.downloadTask(with: url)
+            var bgReq = URLRequest(url: url)
+            if let ua = item.userAgent { bgReq.setValue(ua, forHTTPHeaderField: "User-Agent") }
+            task = bgSession.downloadTask(with: bgReq)
         }
         task.taskDescription = item.id.uuidString
         bgTasks[item.id] = task
