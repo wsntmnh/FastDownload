@@ -3,6 +3,9 @@ import QuickLook
 import AVKit
 import MediaPlayer
 import WebKit
+import AVFoundation
+import CoreMedia
+import CoreVideo
 import MobileVLCKit
 import AVKit
 import MediaPlayer
@@ -299,7 +302,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.8.5")
+                    LabeledContent("版本", value: "1.8.6")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -331,12 +334,7 @@ struct SettingsView: View {
 
 extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
 struct VLCPlayerView: View {
-    func startPiP() {
-        // VLC drawable PiP via AVPictureInPictureController if supported
-        if AVPictureInPictureController.isPictureInPictureSupported() {
-            // fallback: keep playing in background
-        }
-    }
+    func startPiP() { pip.start(player: player) }
     func searchSubs() {
         let name = subQuery.isEmpty ? url.deletingPathExtension().lastPathComponent : subQuery
         let q = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
@@ -372,9 +370,11 @@ struct VLCPlayerView: View {
     @State private var showOnline = false
     @State private var subQuery = ""
     @State private var showSubSearch = false
+    @State private var pip = PiPBridge()
+    @Environment(\.scenePhase) private var scenePhase
     var body: some View {
         ZStack {
-            VLCView(url: url, status: $status, player: $player, position: $position).allowsHitTesting(false)
+            VLCView(url: url, status: $status, player: $player, position: $position, pip: pip).allowsHitTesting(false)
             if locked && showLock { VStack { HStack { Spacer(); Button { locked = false; showControls = true; lastTap = Date() } label: { Image(systemName: "lock.fill").font(.title).foregroundStyle(.white) }.padding(.top, 50).padding(.horizontal) }; Spacer() } }
             GeometryReader { geo in
                 HStack(spacing: 0) {
@@ -427,6 +427,7 @@ struct VLCPlayerView: View {
                 }
             }.onTapGesture { showControls.toggle(); lastTap = Date() }
         }.background(.black).ignoresSafeArea().preferredColorScheme(.dark)
+        .onChange(of: scenePhase) { _, phase in if phase == .background && playing { pip.start(player: player) } }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in tick += 1; if let pl = player { position = Double(pl.position); UserDefaults.standard.set(Double(pl.position), forKey: "pos_" + url.lastPathComponent) }; if Date().timeIntervalSince(lastTap) > 3 { showControls = false } }
         .confirmationDialog("音轨", isPresented: $showAudio) {
             Button("关闭音频") { player?.currentAudioTrackIndex = -1 }
@@ -473,8 +474,11 @@ struct VLCView: UIViewRepresentable {
     @Binding var status: String
     @Binding var player: VLCMediaPlayer?
     @Binding var position: Double
+    let pip: PiPBridge
     func makeUIView(context: Context) -> UIView {
         let view = UIView(); view.backgroundColor = .black
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
         let player = VLCMediaPlayer()
         player.delegate = context.coordinator
         player.drawable = view
@@ -482,6 +486,7 @@ struct VLCView: UIViewRepresentable {
         media.addOptions(["network-caching": 3000])
         player.media = media
         player.play()
+        pip.setup(host: view, player: player)
         context.coordinator.player = player
         DispatchQueue.main.async { self.player = player; let saved = UserDefaults.standard.double(forKey: "pos_" + url.lastPathComponent); if saved > 0.01 && saved < 0.99 { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { player.position = Float(saved) } } }
         context.coordinator.status = $status
@@ -504,12 +509,16 @@ struct VLCView: UIViewRepresentable {
 
 struct QuarkView: View {
     @State private var link = ""
+    @State private var status = ""
+    @State private var busy = false
     @EnvironmentObject var manager: DownloadManager
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
             VStack {
-                HStack { TextField("夸克分享链接", text: $link).textFieldStyle(.roundedBorder)
-                    Button("解析下载") { parseQuark() } }.padding()
+                HStack { TextField("夸克分享链接", text: $link).textFieldStyle(.roundedBorder).autocorrectionDisabled()
+                    Button(busy ? "解析中…" : "解析下载") { parseQuark() }.disabled(busy) }.padding(.horizontal).padding(.top, 8)
+                if !status.isEmpty { Text(status).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal) }
                 QuarkWebView(url: URL(string: "https://pan.quark.cn/")!)
             }
                 .navigationTitle("夸克网盘")
@@ -517,29 +526,69 @@ struct QuarkView: View {
     }
 }
 extension QuarkView {
+    static let quarkUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/3.20.0 Chrome/112.0.5615.165 Safari/537.36 Channel/pckk_other_ch"
+    func setStatus(_ t: String) { Task { @MainActor in status = t } }
     func parseQuark() {
-        guard let pwd = link.components(separatedBy: "/s/").last?.components(separatedBy: "?").first else { return }
-        Task {
-            var req = URLRequest(url: URL(string: "https://pan.quark.cn/1/clouddrive/share/sharepage/token?pr=ucpro&fr=pc")!)
-            req.httpMethod = "POST"; req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try? JSONSerialization.data(withJSONObject: ["pwd_id": pwd, "passcode": ""])
-            guard let (d1, _) = try? await URLSession.shared.data(for: req),
-                  let j1 = try? JSONSerialization.jsonObject(with: d1) as? [String: Any],
-                  let stoken = (j1["data"] as? [String: Any])?["stoken"] as? String else { return }
-            let detail = URL(string: "https://pan.quark.cn/1/clouddrive/share/sharepage/detail?pr=ucpro&fr=pc&pwd_id=\(pwd)&stoken=\(stoken)&pdir_fid=0&_page=1&_size=50")!
-            guard let (d2, _) = try? await URLSession.shared.data(from: detail),
-                  let j2 = try? JSONSerialization.jsonObject(with: d2) as? [String: Any],
-                  let list = ((j2["data"] as? [String: Any])?["list"] as? [[String: Any]])?.first,
-                  let fid = list["fid"] as? String else { return }
-            let token = list["share_fid_token"] as? String ?? ""
-            var req3 = URLRequest(url: URL(string: "https://drive-pc.quark.cn/1/clouddrive/file/download?entry=ft&fr=pc&pr=ucpro")!)
-            req3.httpMethod = "POST"; req3.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req3.setValue("Mozilla/5.0 quark-cloud-drive/3.20.0 Chrome/112 Channel/pckk_other_ch", forHTTPHeaderField: "User-Agent")
-            req3.httpBody = try? JSONSerialization.data(withJSONObject: ["fids": [fid], "fids_token": [token], "pwd_id": pwd, "stoken": stoken])
-            guard let (d3, _) = try? await URLSession.shared.data(for: req3),
-                  let j3 = try? JSONSerialization.jsonObject(with: d3) as? [String: Any],
-                  let url = ((j3["data"] as? [[String: Any]])?.first)?["download_url"] as? String else { return }
-            await MainActor.run { _ = manager.add(link: url) }
+        let text = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let pwd = text.components(separatedBy: "/s/").last?.components(separatedBy: CharacterSet(charactersIn: "?&# ")).first, !pwd.isEmpty, pwd != text else {
+            status = "链接不对，粘贴 pan.quark.cn/s/… 分享链接"; return
+        }
+        var passcode = ""
+        if let comps = URLComponents(string: text), let q = comps.queryItems?.first(where: { $0.name == "pwd" })?.value { passcode = q }
+        busy = true; status = "读取夸克登录状态…"
+        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+            let cookie = cookies.filter { $0.domain.contains("quark.cn") }.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+            Task { await self.runParse(pwd: pwd, passcode: passcode, cookie: cookie) }
+        }
+    }
+    func request(_ url: String, method: String = "GET", body: [String: Any]? = nil, cookie: String) async throws -> [String: Any] {
+        var req = URLRequest(url: URL(string: url)!); req.httpMethod = method; req.timeoutInterval = 30
+        req.setValue(Self.quarkUA, forHTTPHeaderField: "User-Agent")
+        req.setValue("https://pan.quark.cn/", forHTTPHeaderField: "Referer")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        if let body { req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.httpBody = try JSONSerialization.data(withJSONObject: body) }
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NSError(domain: "quark", code: (resp as? HTTPURLResponse)?.statusCode ?? 0, userInfo: [NSLocalizedDescriptionKey: "夸克返回异常（HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)）"])
+        }
+        let code = (json["code"] as? Int) ?? (json["status"] as? Int) ?? 200
+        if code != 0 && code != 200 {
+            let msg = (json["message"] as? String) ?? (json["msg"] as? String) ?? "错误码 \(code)"
+            throw NSError(domain: "quark", code: code, userInfo: [NSLocalizedDescriptionKey: "\(msg)（\(code)）"])
+        }
+        return json
+    }
+    func runParse(pwd: String, passcode: String, cookie: String) async {
+        defer { Task { @MainActor in busy = false } }
+        do {
+            if cookie.isEmpty { setStatus("未检测到登录，先在下面夸克页登录再解析（大文件需登录）") }
+            setStatus("提取 token…")
+            let j1 = try await request("https://pan.quark.cn/1/clouddrive/share/sharepage/token?pr=ucpro&fr=pc", method: "POST", body: ["pwd_id": pwd, "passcode": passcode], cookie: cookie)
+            guard let stoken = (j1["data"] as? [String: Any])?["stoken"] as? String else { throw NSError(domain: "quark", code: 1, userInfo: [NSLocalizedDescriptionKey: "没拿到 token，链接可能失效或需提取码"]) }
+            setStatus("读取文件列表…")
+            var pdir = "0"; var file: [String: Any]?
+            for _ in 0..<5 {
+                let enc = stoken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? stoken
+                let j2 = try await request("https://pan.quark.cn/1/clouddrive/share/sharepage/detail?pr=ucpro&fr=pc&pwd_id=\(pwd)&stoken=\(enc)&pdir_fid=\(pdir)&_page=1&_size=50", cookie: cookie)
+                guard let list = (j2["data"] as? [String: Any])?["list"] as? [[String: Any]], let first = list.first else {
+                    throw NSError(domain: "quark", code: 2, userInfo: [NSLocalizedDescriptionKey: "文件列表为空"]) }
+                if (first["dir"] as? Bool) == true, let fid = first["fid"] as? String { pdir = fid; continue }
+                file = first; break
+            }
+            guard let file, let fid = file["fid"] as? String else { throw NSError(domain: "quark", code: 3, userInfo: [NSLocalizedDescriptionKey: "没找到文件"]) }
+            let name = file["file_name"] as? String
+            setStatus("获取直链：\(name ?? fid)…")
+            let token = file["share_fid_token"] as? String ?? ""
+            let j3 = try await request("https://drive-pc.quark.cn/1/clouddrive/file/download?entry=ft&fr=pc&pr=ucpro", method: "POST",
+                body: ["fids": [fid], "fids_token": [token], "pwd_id": pwd, "stoken": stoken], cookie: cookie)
+            guard let url = ((j3["data"] as? [[String: Any]])?.first)?["download_url"] as? String else {
+                throw NSError(domain: "quark", code: 4, userInfo: [NSLocalizedDescriptionKey: "没拿到直链，可能需会员或文件过大"]) }
+            await MainActor.run {
+                if let err = manager.add(link: url, userAgent: Self.quarkUA, preferredName: name) { status = "添加失败：\(err)" }
+                else { status = "已添加下载：\(name ?? "")"; dismiss() }
+            }
+        } catch {
+            setStatus("解析失败：\(error.localizedDescription)")
         }
     }
 }
@@ -552,4 +601,103 @@ struct QuarkWebView: UIViewRepresentable {
         return v
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+
+
+// MARK: - 画中画桥接：VLC 截图帧 -> AVSampleBufferDisplayLayer -> PiP
+final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate {
+    private let layer = AVSampleBufferDisplayLayer()
+    private var controller: AVPictureInPictureController?
+    private weak var player: VLCMediaPlayer?
+    private weak var host: UIView?
+    private var link: CADisplayLink?
+    private var frame = 0
+    private var busy = false
+    private let queue = DispatchQueue(label: "pip.snapshot")
+    private var timebase: CMTimebase?
+
+    func setup(host: UIView, player: VLCMediaPlayer) {
+        self.host = host; self.player = player
+        layer.videoGravity = .resizeAspect
+        layer.opacity = 0.01
+        layer.frame = host.bounds
+        host.layer.addSublayer(layer)
+        var tb: CMTimebase?
+        CMTimebaseCreateWithSourceClock(allocator: nil, sourceClock: CMClockGetHostTimeClock(), timebaseOut: &tb)
+        timebase = tb
+        if let tb { CMTimebaseSetTime(tb, time: .zero); CMTimebaseSetRate(tb, rate: 1); layer.controlTimebase = tb }
+        guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        let source = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer, playbackDelegate: self)
+        let c = AVPictureInPictureController(contentSource: source)
+        c.canStartPictureInPictureAutomaticallyFromInline = true
+        controller = c
+        let dl = CADisplayLink(target: self, selector: #selector(tick))
+        dl.add(to: .main, forMode: .common)
+        link = dl
+    }
+    func start(player: VLCMediaPlayer?) {
+        if let player { self.player = player }
+        guard let controller, !controller.isPictureInPictureActive else { return }
+        controller.startPictureInPicture()
+    }
+    @objc private func tick() {
+        if let host { layer.frame = host.bounds }
+        frame += 1
+        guard frame % 4 == 0, !busy, let player, player.isPlaying else { return }
+        busy = true
+        let size = player.videoSize
+        let w: Int32 = 640
+        let h: Int32 = size.width > 0 ? max(2, Int32(640 * size.height / size.width)) : 360
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("pip-frame.jpg").path
+        let seconds = Double(player.time.intValue) / 1000.0
+        queue.async { [weak self] in
+            player.saveVideoSnapshot(at: path, withWidth: w, andHeight: h)
+            guard let self, let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+                  let image = UIImage(data: data), let cg = image.cgImage else { self?.busy = false; return }
+            self.enqueue(cgImage: cg, seconds: seconds)
+            self.busy = false
+        }
+    }
+    private func enqueue(cgImage: CGImage, seconds: Double) {
+        var pixelBuffer: CVPixelBuffer?
+        let attrs: [String: Any] = [kCVPixelBufferCGImageCompatibilityKey as String: true, kCVPixelBufferCGBitmapContextCompatibilityKey as String: true]
+        guard CVPixelBufferCreate(nil, cgImage.width, cgImage.height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pixelBuffer) == kCVReturnSuccess,
+              let pb = pixelBuffer else { return }
+        CVPixelBufferLockBaseAddress(pb, [])
+        if let ctx = CGContext(data: CVPixelBufferGetBaseAddress(pb), width: cgImage.width, height: cgImage.height,
+                               bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pb),
+                               space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height))
+        }
+        CVPixelBufferUnlockBaseAddress(pb, [])
+        var format: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pb, formatDescriptionOut: &format) == noErr, let format else { return }
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 15),
+                                        presentationTimeStamp: CMTime(seconds: seconds, preferredTimescale: 600),
+                                        decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: pb, formatDescription: format,
+                                                       sampleTiming: &timing, sampleBufferOut: &sample) == noErr, let sample else { return }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary], let first = attachments.first {
+            first[kCMSampleAttachmentKey_DisplayImmediately as String] = true
+        }
+        if let tb = timebase {
+            CMTimebaseSetTime(tb, time: CMTime(seconds: seconds, preferredTimescale: 600))
+            CMTimebaseSetRate(tb, rate: (player?.isPlaying ?? false) ? 1 : 0)
+        }
+        if layer.status == .failed { layer.flush() }
+        layer.enqueue(sample)
+    }
+    // AVPictureInPictureSampleBufferPlaybackDelegate
+    func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
+        if playing { player?.play() } else { player?.pause() }
+        if let tb = timebase { CMTimebaseSetRate(tb, rate: playing ? 1 : 0) }
+    }
+    func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
+        let dur = Double(player?.media?.length.intValue ?? 0) / 1000.0
+        return dur > 0 ? CMTimeRange(start: .zero, duration: CMTime(seconds: dur, preferredTimescale: 600)) : CMTimeRange(start: .zero, duration: .positiveInfinity)
+    }
+    func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool { !(player?.isPlaying ?? false) }
+    func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
 }
