@@ -700,4 +700,9 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
     }
     func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool { !(player?.isPlaying ?? false) }
     func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
+    func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval skipInterval: CMTime, completion: @escaping () -> Void) {
+        let delta = Int32(skipInterval.seconds)
+        if delta >= 0 { player?.jumpForward(delta) } else { player?.jumpBackward(-delta) }
+        completion()
+    }
 }
