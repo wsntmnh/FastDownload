@@ -1,6 +1,6 @@
 platform :ios, '17.0'
 target 'FastDownload' do
-  use_frameworks!
+  use_frameworks! :linkage => :static
   pod 'MobileVLCKit', '3.7.5'
   target 'FastDownloadTests' do
     inherit! :search_paths
