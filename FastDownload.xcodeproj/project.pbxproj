@@ -18,6 +18,7 @@
 		89B89D5355B3481CBAB2DD80 /* FastDownload */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
+				AA11BB22CC33DD44EE55FF88 /* Exceptions for "FastDownload" folder in "FastDownload" target */,
 			);
 			path = FastDownload;
 			sourceTree = "<group>";
@@ -28,6 +29,13 @@
 			);
 			path = FastDownloadTests;
 			sourceTree = "<group>";
+		};
+		AA11BB22CC33DD44EE55FF88 /* Exceptions for "FastDownload" folder in "FastDownload" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 7C6118CC65554A33B5F800C6 /* FastDownload */;
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
