@@ -1,7 +1,6 @@
 import SwiftUI
 import QuickLook
 import AVKit
-import KSPlayer
 
 struct ContentView: View {
     @EnvironmentObject var manager: DownloadManager
@@ -86,7 +85,7 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showAdd) { AddDownloadView() }
             .sheet(isPresented: $showSettings) { SettingsView() }
-            .sheet(item: $previewURL) { url in KSVideoPlayerView(url: url, options: KSOptions()).ignoresSafeArea() }
+            .quickLookPreview($previewURL)
             .onAppear { manager.checkClipboard() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { manager.checkClipboard() }
@@ -309,5 +308,4 @@ struct SettingsView: View {
 }
 
 
-extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
 
