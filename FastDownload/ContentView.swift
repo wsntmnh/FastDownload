@@ -290,7 +290,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.7.3")
+                    LabeledContent("版本", value: "1.7.4")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -379,6 +379,7 @@ struct VLCPlayerView: View {
         }.background(.black).ignoresSafeArea()
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in tick += 1; if let pl = player { position = Double(pl.position) }; if Date().timeIntervalSince(lastTap) > 3 { showControls = false } }
         .confirmationDialog("音轨", isPresented: $showAudio) {
+            Button("关闭音频") { player?.currentAudioTrackIndex = -1 }
             ForEach(Array(((player?.audioTrackNames as? [String]) ?? []).enumerated()), id: \.offset) { i, name in
                 Button("音轨：\(name)") {
                     if let idx = player?.audioTrackIndexes as? [NSNumber], i < idx.count { player?.currentAudioTrackIndex = idx[i].int32Value }
