@@ -653,7 +653,7 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
         let h: Int32 = size.width > 0 ? max(2, Int32(640 * size.height / size.width)) : 360
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("pip-frame.jpg").path
         let seconds = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
-        { [weak self] in
+        _ = { [weak self] in
             player.saveVideoSnapshot(at: path, withWidth: w, andHeight: h)
             guard let self, let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
                   let image = UIImage(data: data), let cg = image.cgImage else { self?.busy = false; return }
