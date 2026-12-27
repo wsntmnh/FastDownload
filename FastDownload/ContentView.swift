@@ -1,8 +1,10 @@
 import SwiftUI
 import QuickLook
 import AVKit
+import MediaPlayer
 import MobileVLCKit
 import AVKit
+import MediaPlayer
 
 struct ContentView: View {
     @EnvironmentObject var manager: DownloadManager
@@ -291,7 +293,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.7.8")
+                    LabeledContent("版本", value: "1.7.9")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -366,6 +368,14 @@ struct VLCPlayerView: View {
         ZStack {
             VLCView(url: url, status: $status, player: $player, position: $position).allowsHitTesting(false)
             if locked && showLock { VStack { HStack { Spacer(); Button { locked = false; showControls = true; lastTap = Date() } label: { Image(systemName: "lock.fill").font(.title).foregroundStyle(.white) }.padding(.top, 50).padding(.horizontal) }; Spacer() } }
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    Color.clear.contentShape(Rectangle()).gesture(DragGesture().onChanged { v in UIScreen.main.brightness = min(max(UIScreen.main.brightness - v.translation.height/5000, 0), 1) })
+                    Color.clear.contentShape(Rectangle()).gesture(DragGesture().onChanged { v in
+                        let vol = MPVolumeView(); if let slider = vol.subviews.first(where: { $0 is UISlider }) as? UISlider { slider.value = min(max(slider.value - Float(v.translation.height)/5000, 0), 1) }
+                    })
+                }
+            }.allowsHitTesting(!showControls)
             Color.clear.contentShape(Rectangle()).allowsHitTesting(!showControls).onTapGesture { if locked { showLock.toggle() } else { showControls = true }; lastTap = Date() }
             VStack {
                 if showControls {
