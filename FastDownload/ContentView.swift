@@ -322,6 +322,22 @@ struct SettingsView: View {
 
 extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
 struct VLCPlayerView: View {
+    func searchSubs() {
+        let name = url.deletingPathExtension().lastPathComponent
+        let q = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        guard let u = URL(string: "https://www.opensubtitles.org/en/search2/sublanguageid-chi/moviename-" + q) else { return }
+        URLSession.shared.dataTask(with: u) { data, _, _ in
+            guard let data, let html = String(data: data, encoding: .utf8) else { return }
+            var results: [(String,String)] = []
+            let pattern = "/en/subtitleserve/sub/([0-9]+)"
+            if let re = try? NSRegularExpression(pattern: pattern) {
+                for m in re.matches(in: html, range: NSRange(html.startIndex..., in: html)).prefix(10) {
+                    if let r = Range(m.range(at: 1), in: html) { results.append(("字幕 \(html[r])", "https://www.opensubtitles.org/en/subtitleserve/sub/\(html[r])")) }
+                }
+            }
+            DispatchQueue.main.async { onlineSubs = results; showOnline = true }
+        }.resume()
+    }
     func timeText(_ ms: Int32) -> String { let s = Int(ms)/1000; return String(format: "%d:%02d:%02d", s/3600, (s%3600)/60, s%60) }
     let url: URL
     @State private var status = "加载中…"
@@ -337,6 +353,8 @@ struct VLCPlayerView: View {
     @State private var lastTap = Date()
     @State private var locked = false
     @State private var showLock = false
+    @State private var onlineSubs: [(String,String)] = []
+    @State private var showOnline = false
     var body: some View {
         ZStack {
             VLCView(url: url, status: $status, player: $player, position: $position).allowsHitTesting(false)
@@ -350,6 +368,7 @@ struct VLCPlayerView: View {
                         Button("音轨") { showAudio = true }
                         Button("字幕") { showSubs = true }
                         Button("添加字幕") { showSubFile = true }
+                        Button("在线字幕") { searchSubs() }
                         Menu("倍速") { ForEach([0.5,0.75,1.0,1.25,1.5,2.0], id: \.self) { r in Button("\(r)x") { player?.rate = Float(r) } } }
                     } label: { Image(systemName: "gearshape.fill").font(.title).foregroundStyle(.white) }
                     Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white) } }
@@ -396,6 +415,21 @@ struct VLCPlayerView: View {
                 _ = url.startAccessingSecurityScopedResource()
                 player?.addPlaybackSlave(url, type: .subtitle, enforce: true)
             }
+        }
+        .confirmationDialog("在线字幕", isPresented: $showOnline) {
+            ForEach(Array(onlineSubs.enumerated()), id: \.offset) { _, item in
+                Button(item.0) {
+                    if let u = URL(string: item.1) {
+                        URLSession.shared.downloadTask(with: u) { tmp, _, _ in
+                            guard let tmp else { return }
+                            let dest = FileManager.default.temporaryDirectory.appendingPathComponent("sub.srt")
+                            try? FileManager.default.removeItem(at: dest); try? FileManager.default.moveItem(at: tmp, to: dest)
+                            DispatchQueue.main.async { player?.addPlaybackSlave(dest, type: .subtitle, enforce: true) }
+                        }.resume()
+                    }
+                }
+            }
+            Button("取消", role: .cancel) {}
         }
         .confirmationDialog("字幕", isPresented: $showSubs) {
             ForEach(Array(((player?.videoSubTitlesNames as? [String]) ?? []).enumerated()), id: \.offset) { i, name in
