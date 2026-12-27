@@ -1,7 +1,7 @@
 import SwiftUI
 import QuickLook
 import AVKit
-import MobileVLCKit
+import KSPlayer
 
 struct ContentView: View {
     @EnvironmentObject var manager: DownloadManager
@@ -86,7 +86,7 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showAdd) { AddDownloadView() }
             .sheet(isPresented: $showSettings) { SettingsView() }
-            .sheet(item: $previewURL) { url in VLCPlayerView(url: url) }
+            .sheet(item: $previewURL) { url in KSVideoPlayerView(url: url).ignoresSafeArea() }
             .onAppear { manager.checkClipboard() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { manager.checkClipboard() }
@@ -311,19 +311,3 @@ struct SettingsView: View {
 
 extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
 
-struct VLCPlayerView: UIViewRepresentable {
-    let url: URL
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.backgroundColor = .black
-        let player = VLCMediaPlayer()
-        player.drawable = view
-        player.media = VLCMedia(url: url)
-        player.play()
-        context.coordinator.player = player
-        return view
-    }
-    func updateUIView(_ uiView: UIView, context: Context) {}
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    class Coordinator { var player: VLCMediaPlayer? }
-}
