@@ -351,14 +351,14 @@ struct VLCPlayerView: View {
             }
         }.background(.black)
         .confirmationDialog("音轨 / 字幕", isPresented: $showTracks) {
-            ForEach(Array((player?.audioTrackNames ?? []).enumerated()), id: \.offset) { i, name in
+            ForEach(Array(((player?.audioTrackNames as? [String]) ?? []).enumerated()), id: \.offset) { i, name in
                 Button("音轨：\(name)") {
-                    if let idx = player?.audioTrackIndexes, i < idx.count { player?.currentAudioTrackIndex = (idx[i] as NSNumber).int32Value }
+                    if let idx = player?.audioTrackIndexes as? [NSNumber], i < idx.count { player?.currentAudioTrackIndex = idx[i].int32Value }
                 }
             }
-            ForEach(Array((player?.videoSubTitlesNames ?? []).enumerated()), id: \.offset) { i, name in
+            ForEach(Array(((player?.videoSubTitlesNames as? [String]) ?? []).enumerated()), id: \.offset) { i, name in
                 Button("字幕：\(name)") {
-                    if let idx = player?.videoSubTitlesIndexes, i < idx.count { player?.currentVideoSubTitleIndex = (idx[i] as NSNumber).int32Value }
+                    if let idx = player?.videoSubTitlesIndexes as? [NSNumber], i < idx.count { player?.currentVideoSubTitleIndex = idx[i].int32Value }
                 }
             }
             Button("关闭字幕") { player?.currentVideoSubTitleIndex = -1 }
