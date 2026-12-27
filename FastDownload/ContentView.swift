@@ -329,6 +329,7 @@ struct VLCPlayerView: View {
     @State private var playing = true
     @State private var showAudio = false
     @State private var showSubs = false
+    @State private var showSubFile = false
     var body: some View {
         ZStack {
             VLCView(url: url, status: $status, player: $player, position: $position)
@@ -345,7 +346,7 @@ struct VLCPlayerView: View {
                         } label: { Image(systemName: playing ? "pause.fill" : "play.fill").font(.largeTitle) }
                         Button { player?.jumpForward(10) } label: { Image(systemName: "goforward.10").font(.title) }
                     }.foregroundStyle(.white).padding(.bottom, 8)
-                    HStack(spacing: 30) { Button("音轨") { showAudio = true }; Button("字幕") { showSubs = true } }.foregroundStyle(.white)
+                    HStack(spacing: 30) { Button("音轨") { showAudio = true }; Button("字幕") { showSubs = true }; Button("添加字幕") { showSubFile = true } }.foregroundStyle(.white)
                     Text(status).foregroundStyle(.white).font(.caption)
                     .padding(8).background(.black.opacity(0.6)).clipShape(RoundedRectangle(cornerRadius: 8))
                     .padding(.bottom, 30)
@@ -363,6 +364,12 @@ struct VLCPlayerView: View {
                 }
             }
             Button("取消", role: .cancel) {}
+        }
+        .fileImporter(isPresented: $showSubFile, allowedContentTypes: [.item]) { result in
+            if case .success(let url) = result {
+                _ = url.startAccessingSecurityScopedResource()
+                player?.addPlaybackSlave(url, type: .subtitle, enforce: true)
+            }
         }
         .confirmationDialog("字幕", isPresented: $showSubs) {
             ForEach(Array(((player?.videoSubTitlesNames as? [String]) ?? []).enumerated()), id: \.offset) { i, name in
