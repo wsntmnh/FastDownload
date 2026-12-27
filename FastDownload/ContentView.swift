@@ -1,6 +1,7 @@
 import SwiftUI
 import QuickLook
 import AVKit
+import MobileVLCKit
 
 struct ContentView: View {
     @EnvironmentObject var manager: DownloadManager
@@ -85,7 +86,7 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showAdd) { AddDownloadView() }
             .sheet(isPresented: $showSettings) { SettingsView() }
-            .quickLookPreview($previewURL)
+            .sheet(item: $previewURL) { url in VLCPlayerView(url: url) }
             .onAppear { manager.checkClipboard() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { manager.checkClipboard() }
@@ -280,7 +281,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.5.0")
+                    LabeledContent("版本", value: "1.6.0")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -305,4 +306,24 @@ struct SettingsView: View {
             .onChange(of: backgroundMode) { _, value in manager.backgroundMode = value }
         }
     }
+}
+
+
+extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
+
+struct VLCPlayerView: UIViewRepresentable {
+    let url: URL
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .black
+        let player = VLCMediaPlayer()
+        player.drawable = view
+        player.media = VLCMedia(url: url)
+        player.play()
+        context.coordinator.player = player
+        return view
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {}
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    class Coordinator { var player: VLCMediaPlayer? }
 }
