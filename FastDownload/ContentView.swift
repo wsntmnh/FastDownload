@@ -149,7 +149,7 @@ struct DownloadRow: View {
                     Button {
                         let link = FileManager.default.temporaryDirectory.appendingPathComponent(item.fileName)
                         try? FileManager.default.removeItem(at: link)
-                        try? FileManager.default.linkItem(at: item.partURL, to: link)
+                        try? FileManager.default.linkItem(at: FileManager.default.fileExists(atPath: item.finalURL.path) ? item.finalURL : item.partURL, to: link)
                         previewURL = FileManager.default.fileExists(atPath: link.path) ? link : item.partURL
                     } label: { Label("边下边看", systemImage: "play.rectangle.fill") }
                     Button(role: .destructive) { manager.cancelAndDelete(item) } label: {
@@ -286,7 +286,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.6.4")
+                    LabeledContent("版本", value: "1.6.5")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
