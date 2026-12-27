@@ -2,6 +2,7 @@ import SwiftUI
 import QuickLook
 import AVKit
 import MediaPlayer
+import WebKit
 import MobileVLCKit
 import AVKit
 import MediaPlayer
@@ -11,6 +12,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showAdd = false
     @State private var showSettings = false
+    @State private var showQuark = false
     @State private var previewURL: URL?
     @State private var filter = 0
 
@@ -82,6 +84,9 @@ struct ContentView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button { showQuark = true } label: { Text("夸克") }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { showAdd = true } label: {
                         Image(systemName: "plus")
                     }
@@ -89,6 +94,7 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showAdd) { AddDownloadView() }
             .sheet(isPresented: $showSettings) { SettingsView() }
+            .sheet(isPresented: $showQuark) { QuarkView() }
             .fullScreenCover(item: $previewURL) { url in VLCPlayerView(url: url) }
             .onAppear { manager.checkClipboard() }
             .onChange(of: scenePhase) { _, phase in
@@ -293,7 +299,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.8.0")
+                    LabeledContent("版本", value: "1.8.1")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -494,4 +500,23 @@ struct VLCView: UIViewRepresentable {
             DispatchQueue.main.async { self.status?.wrappedValue = s; self.position?.wrappedValue = Double(p.position) }
         }
     }
+}
+
+struct QuarkView: View {
+    var body: some View {
+        NavigationStack {
+            QuarkWebView(url: URL(string: "https://pan.quark.cn/")!)
+                .navigationTitle("夸克网盘")
+        }
+    }
+}
+struct QuarkWebView: UIViewRepresentable {
+    let url: URL
+    func makeUIView(context: Context) -> WKWebView {
+        let v = WKWebView()
+        v.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15"
+        v.load(URLRequest(url: url))
+        return v
+    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
