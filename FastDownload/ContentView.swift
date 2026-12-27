@@ -149,7 +149,11 @@ struct DownloadRow: View {
                     Button {
                         let link = FileManager.default.temporaryDirectory.appendingPathComponent(item.fileName)
                         try? FileManager.default.removeItem(at: link)
-                        try? FileManager.default.linkItem(at: FileManager.default.fileExists(atPath: item.finalURL.path) ? item.finalURL : item.partURL, to: link)
+                        let torrentDir = DownloadStore.documents.appendingPathComponent(".torrent-\(item.id.uuidString)")
+                        let found = (FileManager.default.enumerator(at: torrentDir, includingPropertiesForKeys: [.fileSizeKey])?.allObjects as? [URL])?
+                            .filter { ["mkv","mp4","mov","avi","ts","m4v","webm"].contains($0.pathExtension.lowercased()) }
+                            .max { ((try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) < ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+                        try? FileManager.default.linkItem(at: found ?? (FileManager.default.fileExists(atPath: item.finalURL.path) ? item.finalURL : item.partURL), to: link)
                         previewURL = FileManager.default.fileExists(atPath: link.path) ? link : item.partURL
                     } label: { Label("边下边看", systemImage: "play.rectangle.fill") }
                     Button(role: .destructive) { manager.cancelAndDelete(item) } label: {
@@ -286,7 +290,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.6.5")
+                    LabeledContent("版本", value: "1.6.6")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
