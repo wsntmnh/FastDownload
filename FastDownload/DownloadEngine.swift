@@ -119,6 +119,10 @@ final class DownloadManager: NSObject, ObservableObject {
 
     static func normalizeMagnet(_ text: String) -> String {
         var t = text
+        // 复制时被插入空格/换行的磁力链接：去掉空白
+        if t.lowercased().contains("magnet") {
+            t = t.components(separatedBy: .whitespacesAndNewlines).joined()
+        }
         for bad in ["http://magnet/?", "https://magnet/?", "http://magnet?", "https://magnet?", "magnet://?"] {
             t = t.replacingOccurrences(of: bad, with: "magnet:?", options: .caseInsensitive)
         }
