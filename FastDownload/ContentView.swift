@@ -338,7 +338,7 @@ struct VLCPlayerView: View {
     var body: some View {
         ZStack {
             VLCView(url: url, status: $status, player: $player, position: $position).allowsHitTesting(false)
-            Color.clear.contentShape(Rectangle()).onTapGesture { showControls.toggle(); lastTap = Date() }
+            Color.clear.contentShape(Rectangle()).allowsHitTesting(!showControls).onTapGesture { showControls = true; lastTap = Date() }
             VStack {
                 if showControls {
                 HStack { Spacer()
