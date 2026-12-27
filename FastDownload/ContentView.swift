@@ -302,7 +302,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.9.4")
+                    LabeledContent("版本", value: "1.9.5")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -517,7 +517,7 @@ struct QuarkView: View {
         NavigationStack {
             VStack {
                 HStack { TextField("夸克分享链接", text: $link).textFieldStyle(.roundedBorder).autocorrectionDisabled()
-                    Button(busy ? "解析中…" : "解析下载") { parseQuark() }.disabled(busy) }.padding(.horizontal).padding(.top, 8)
+                    Button(busy ? "解析中…" : "解析下载") { parseQuark() }.disabled(busy).fixedSize() }.padding(.horizontal).padding(.top, 8)
                 if !status.isEmpty { Text(status).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal) }
                 QuarkWebView(url: URL(string: "https://pan.quark.cn/")!)
             }
@@ -568,7 +568,7 @@ extension QuarkView {
             setStatus("读取文件列表…")
             var pdir = "0"; var file: [String: Any]?
             for _ in 0..<5 {
-                let enc = stoken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? stoken
+                let enc = stoken.addingPercentEncoding(withAllowedCharacters: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? stoken
                 let j2 = try await request("https://pan.quark.cn/1/clouddrive/share/sharepage/detail?pr=ucpro&fr=pc&pwd_id=\(pwd)&stoken=\(enc)&pdir_fid=\(pdir)&_page=1&_size=50", cookie: cookie)
                 guard let list = (j2["data"] as? [String: Any])?["list"] as? [[String: Any]], let first = list.first else {
                     throw NSError(domain: "quark", code: 2, userInfo: [NSLocalizedDescriptionKey: "文件列表为空"]) }
