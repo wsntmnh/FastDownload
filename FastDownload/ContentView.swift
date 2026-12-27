@@ -322,6 +322,7 @@ struct SettingsView: View {
 
 extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
 struct VLCPlayerView: View {
+    func timeText(_ ms: Int32) -> String { let s = Int(ms)/1000; return String(format: "%d:%02d:%02d", s/3600, (s%3600)/60, s%60) }
     let url: URL
     @State private var status = "加载中…"
     @State private var player: VLCMediaPlayer?
@@ -330,13 +331,25 @@ struct VLCPlayerView: View {
     @State private var showAudio = false
     @State private var showSubs = false
     @State private var showSubFile = false
+    @State private var showControls = true
     var body: some View {
         ZStack {
             VLCView(url: url, status: $status, player: $player, position: $position)
             VStack {
                 Spacer()
-                Slider(value: $position, in: 0...1) { editing in
-                        if !editing { player?.position = Float(position) }
+                if showControls {
+                HStack {
+                        Text(timeText(player?.time.intValue ?? 0)).foregroundStyle(.white).font(.caption)
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(.white.opacity(0.3)).frame(height: 4)
+                                Capsule().fill(.white).frame(width: geo.size.width * position, height: 4)
+                                Circle().fill(.white).frame(width: 12, height: 12).offset(x: geo.size.width * position - 6)
+                            }.frame(height: 20)
+                            .gesture(DragGesture(minimumDistance: 0).onChanged { v in position = min(max(v.location.x / geo.size.width, 0), 1) }
+                                .onEnded { _ in player?.position = Float(position) })
+                        }.frame(height: 20)
+                        Text(timeText(player?.media?.length.intValue ?? 0)).foregroundStyle(.white).font(.caption)
                     }.padding(.horizontal)
                     HStack(spacing: 40) {
                         Button { player?.jumpBackward(10) } label: { Image(systemName: "gobackward.10").font(.title) }
@@ -346,11 +359,9 @@ struct VLCPlayerView: View {
                         } label: { Image(systemName: playing ? "pause.fill" : "play.fill").font(.largeTitle) }
                         Button { player?.jumpForward(10) } label: { Image(systemName: "goforward.10").font(.title) }
                     }.foregroundStyle(.white).padding(.bottom, 8)
-                    HStack(spacing: 30) { Button("音轨") { showAudio = true }; Button("字幕") { showSubs = true }; Button("添加字幕") { showSubFile = true } }.foregroundStyle(.white)
-                    Text(status).foregroundStyle(.white).font(.caption)
-                    .padding(8).background(.black.opacity(0.6)).clipShape(RoundedRectangle(cornerRadius: 8))
-                    .padding(.bottom, 30)
-            }
+                    HStack(spacing: 30) { Button("音轨") { showAudio = true }; Button("字幕") { showSubs = true }; Button("添加字幕") { showSubFile = true }; Menu("倍速") { ForEach([0.5,0.75,1.0,1.25,1.5,2.0], id: \.self) { r in Button("\(r)x") { player?.rate = Float(r) } } } }.foregroundStyle(.white)
+                }
+            }.onTapGesture { showControls.toggle() }
         }.background(.black)
         .confirmationDialog("音轨", isPresented: $showAudio) {
             ForEach(Array(((player?.audioTrackNames as? [String]) ?? []).enumerated()), id: \.offset) { i, name in
