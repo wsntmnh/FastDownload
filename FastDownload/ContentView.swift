@@ -335,13 +335,16 @@ struct VLCPlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var tick = 0
     @State private var lastTap = Date()
+    @State private var locked = false
     var body: some View {
         ZStack {
             VLCView(url: url, status: $status, player: $player, position: $position).allowsHitTesting(false)
-            Color.clear.contentShape(Rectangle()).allowsHitTesting(!showControls).onTapGesture { showControls = true; lastTap = Date() }
+            if locked { VStack { HStack { Spacer(); Button { locked = false; showControls = true; lastTap = Date() } label: { Image(systemName: "lock.fill").font(.title).foregroundStyle(.white) }.padding(.top, 50).padding(.horizontal) }; Spacer() } }
+            Color.clear.contentShape(Rectangle()).allowsHitTesting(!showControls).onTapGesture { if !locked { showControls = true }; lastTap = Date() }
             VStack {
                 if showControls {
                 HStack { Spacer()
+                    Button { locked.toggle(); if locked { showControls = false } } label: { Image(systemName: locked ? "lock.fill" : "lock.open.fill").font(.title).foregroundStyle(.white) }
                     Menu {
                         Button("音轨") { showAudio = true }
                         Button("字幕") { showSubs = true }
