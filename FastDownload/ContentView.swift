@@ -302,7 +302,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.8.9")
+                    LabeledContent("版本", value: "1.9.0")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -620,13 +620,13 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
         guard controller == nil else { self.player = player; return }
         self.host = host; self.player = player
         layer.videoGravity = .resizeAspect
-        layer.opacity = 0.01
+        layer.opacity = 1
         layer.frame = host.bounds
-        host.layer.addSublayer(layer)
+        host.layer.insertSublayer(layer, at: 0)
         var tb: CMTimebase?
         CMTimebaseCreateWithSourceClock(allocator: nil, sourceClock: CMClockGetHostTimeClock(), timebaseOut: &tb)
         timebase = tb
-        if let tb { CMTimebaseSetTime(tb, time: .zero); CMTimebaseSetRate(tb, rate: 1); layer.controlTimebase = tb }
+        if let tb { CMTimebaseSetTime(tb, time: CMClockGetTime(CMClockGetHostTimeClock())); CMTimebaseSetRate(tb, rate: 1); layer.controlTimebase = tb }
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
         let source = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer, playbackDelegate: self)
         let c = AVPictureInPictureController(contentSource: source)
@@ -652,7 +652,7 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
         let w: Int32 = 640
         let h: Int32 = size.width > 0 ? max(2, Int32(640 * size.height / size.width)) : 360
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("pip-frame.jpg").path
-        let seconds = Double(player.time.intValue) / 1000.0
+        let seconds = CMClockGetTime(CMClockGetHostTimeClock()).seconds
         { [weak self] in
             player.saveVideoSnapshot(at: path, withWidth: w, andHeight: h)
             guard let self, let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
@@ -685,10 +685,7 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary], let first = attachments.first {
             first[kCMSampleAttachmentKey_DisplayImmediately as String] = true
         }
-        if let tb = timebase {
-            CMTimebaseSetTime(tb, time: CMTime(seconds: seconds, preferredTimescale: 600))
-            CMTimebaseSetRate(tb, rate: (player?.isPlaying ?? false) ? 1 : 0)
-        }
+        if let tb = timebase { CMTimebaseSetRate(tb, rate: (player?.isPlaying ?? false) ? 1 : 0) }
         if layer.status == .failed { layer.flush() }
         layer.enqueue(sample)
     }
