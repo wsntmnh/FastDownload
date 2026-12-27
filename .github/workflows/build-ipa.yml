@@ -44,6 +44,9 @@ jobs:
       - name: Build libtorrent (official source)
         run: bash scripts/build-libtorrent.sh
 
+      - name: Install VLC decoder
+        run: pod install
+
       - name: Build IPA
         run: bash scripts/build-ipa.sh
 
