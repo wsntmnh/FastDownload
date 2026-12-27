@@ -345,7 +345,7 @@
 				CURRENT_PROJECT_VERSION = 33;
 								GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "极速下载";
-				INFOPLIST_KEY_UIBackgroundModes = audio;
+				INFOPLIST_FILE = FastDownload/Info.plist;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -370,7 +370,7 @@
 				CURRENT_PROJECT_VERSION = 33;
 								GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "极速下载";
-				INFOPLIST_KEY_UIBackgroundModes = audio;
+				INFOPLIST_FILE = FastDownload/Info.plist;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
