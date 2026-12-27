@@ -122,10 +122,10 @@
 /* Begin XCRemoteSwiftPackageReference section */
 		VLCKIT000000000000000001 /* XCRemoteSwiftPackageReference "VLCKit" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://code.videolan.org/videolan/VLCKit.git";
+			repositoryURL = "https://github.com/kingslay/KSPlayer.git";
 			requirement = {
-				branch = master;
-				kind = branch;
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.0.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -134,7 +134,7 @@
 		VLCKIT000000000000000002 /* MobileVLCKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = VLCKIT000000000000000001 /* XCRemoteSwiftPackageReference "VLCKit" */;
-			productName = MobileVLCKit;
+			productName = KSPlayer;
 		};
 /* End XCSwiftPackageProductDependency section */
 
