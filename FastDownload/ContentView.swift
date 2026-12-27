@@ -16,6 +16,7 @@ struct ContentView: View {
     @State private var showAdd = false
     @State private var showSettings = false
     @State private var showQuark = false
+    @State private var showFiles = false
     @State private var previewURL: URL?
     @State private var filter = 0
 
@@ -87,6 +88,9 @@ struct ContentView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button { showFiles = true } label: { Image(systemName: "folder") }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { showQuark = true } label: { Text("夸克") }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -98,6 +102,7 @@ struct ContentView: View {
             .sheet(isPresented: $showAdd) { AddDownloadView() }
             .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(isPresented: $showQuark) { QuarkView() }
+            .sheet(isPresented: $showFiles) { DownloadedFilesView() }
             .fullScreenCover(item: $previewURL) { url in VLCPlayerView(url: url) }
             .onAppear { manager.checkClipboard() }
             .onChange(of: scenePhase) { _, phase in
@@ -302,7 +307,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.9.5")
+                    LabeledContent("版本", value: "1.9.6")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -699,5 +704,38 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
         let delta = Int32(CMTimeGetSeconds(skipInterval))
         if delta >= 0 { player?.jumpForward(delta) } else { player?.jumpBackward(-delta) }
         completion()
+    }
+}
+
+
+struct DownloadedFilesView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var files: [URL] = []
+    var body: some View {
+        NavigationStack {
+            List(files, id: \.path) { url in
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(url.lastPathComponent).lineLimit(2)
+                        Text(sizeText(url)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
+                }
+            }
+            .navigationTitle("下载文件")
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("关闭") { dismiss() } } }
+            .onAppear { reload() }
+        }
+    }
+    func reload() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let all = (try? FileManager.default.contentsOfDirectory(at: docs, includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey])) ?? []
+        files = all.filter { ((try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory != true) && !$0.lastPathComponent.hasPrefix(".") }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+    func sizeText(_ url: URL) -> String {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        return ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
     }
 }
