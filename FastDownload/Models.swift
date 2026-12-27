@@ -63,6 +63,7 @@ final class DownloadItem: ObservableObject, Identifiable, Codable {
     var segments: [Segment] = []
     var supportsRange: Bool = false
     var resumeData: Data?
+    var userAgent: String?
     var createdAt: Date
 
     init(urlString: String, fileName: String, state: DownloadState = .waiting) {
@@ -93,7 +94,7 @@ final class DownloadItem: ObservableObject, Identifiable, Codable {
 
     enum CodingKeys: String, CodingKey {
         case id, urlString, fileName, state, totalBytes, downloadedBytes, message
-        case segments, supportsRange, resumeData, createdAt
+        case segments, supportsRange, resumeData, createdAt, userAgent
     }
 
     required init(from decoder: Decoder) throws {
@@ -108,6 +109,7 @@ final class DownloadItem: ObservableObject, Identifiable, Codable {
         segments = try c.decodeIfPresent([Segment].self, forKey: .segments) ?? []
         supportsRange = try c.decodeIfPresent(Bool.self, forKey: .supportsRange) ?? false
         resumeData = try c.decodeIfPresent(Data.self, forKey: .resumeData)
+        userAgent = try c.decodeIfPresent(String.self, forKey: .userAgent)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         if state == .downloading || state == .probing { state = .paused }
         if state == .waiting { state = .paused }
