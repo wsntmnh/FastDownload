@@ -332,7 +332,7 @@ struct VLCPlayerView: View {
         }
     }
     func searchSubs() {
-        let name = url.deletingPathExtension().lastPathComponent
+        let name = subQuery.isEmpty ? url.deletingPathExtension().lastPathComponent : subQuery
         let q = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
         guard let u = URL(string: "https://www.opensubtitles.org/en/search2/sublanguageid-chi/moviename-" + q) else { return }
         URLSession.shared.dataTask(with: u) { data, _, _ in
@@ -364,6 +364,8 @@ struct VLCPlayerView: View {
     @State private var showLock = false
     @State private var onlineSubs: [(String,String)] = []
     @State private var showOnline = false
+    @State private var subQuery = ""
+    @State private var showSubSearch = false
     var body: some View {
         ZStack {
             VLCView(url: url, status: $status, player: $player, position: $position).allowsHitTesting(false)
@@ -386,7 +388,7 @@ struct VLCPlayerView: View {
                         Button("音轨") { showAudio = true }
                         Button("字幕") { showSubs = true }
                         Button("添加字幕") { showSubFile = true }
-                        Button("在线字幕") { searchSubs() }
+                        Button("在线字幕") { subQuery = url.deletingPathExtension().lastPathComponent; showSubSearch = true }
                         
                         Menu("倍速") { ForEach([0.5,0.75,1.0,1.25,1.5,2.0], id: \.self) { r in Button("\(r)x") { player?.rate = Float(r) } } }
                     } label: { Image(systemName: "gearshape.fill").font(.title).foregroundStyle(.white) }
@@ -435,6 +437,7 @@ struct VLCPlayerView: View {
                 player?.addPlaybackSlave(url, type: .subtitle, enforce: true)
             }
         }
+        .alert("搜索字幕", isPresented: $showSubSearch) { TextField("电影名", text: $subQuery); Button("搜索") { searchSubs() }; Button("取消", role: .cancel) {} }
         .confirmationDialog("在线字幕", isPresented: $showOnline) {
             ForEach(Array(onlineSubs.enumerated()), id: \.offset) { _, item in
                 Button(item.0) {
