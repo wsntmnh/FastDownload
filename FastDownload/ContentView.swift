@@ -290,7 +290,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.6.6")
+                    LabeledContent("版本", value: "1.6.7")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -324,12 +324,26 @@ extension URL: @retroactive Identifiable { public var id: String { absoluteStrin
 struct VLCPlayerView: View {
     let url: URL
     @State private var status = "加载中…"
+    @State private var player: VLCMediaPlayer?
+    @State private var position: Double = 0
+    @State private var playing = true
     var body: some View {
         ZStack {
-            VLCView(url: url, status: $status)
+            VLCView(url: url, status: $status, player: $player, position: $position)
             VStack {
                 Spacer()
-                Text(status).foregroundStyle(.white).font(.caption)
+                Slider(value: $position, in: 0...1) { editing in
+                        if !editing { player?.position = Float(position) }
+                    }.padding(.horizontal)
+                    HStack(spacing: 40) {
+                        Button { player?.jumpBackward(10) } label: { Image(systemName: "gobackward.10").font(.title) }
+                        Button {
+                            if playing { player?.pause() } else { player?.play() }
+                            playing.toggle()
+                        } label: { Image(systemName: playing ? "pause.fill" : "play.fill").font(.largeTitle) }
+                        Button { player?.jumpForward(10) } label: { Image(systemName: "goforward.10").font(.title) }
+                    }.foregroundStyle(.white).padding(.bottom, 8)
+                    Text(status).foregroundStyle(.white).font(.caption)
                     .padding(8).background(.black.opacity(0.6)).clipShape(RoundedRectangle(cornerRadius: 8))
                     .padding(.bottom, 30)
             }
@@ -339,6 +353,8 @@ struct VLCPlayerView: View {
 struct VLCView: UIViewRepresentable {
     let url: URL
     @Binding var status: String
+    @Binding var player: VLCMediaPlayer?
+    @Binding var position: Double
     func makeUIView(context: Context) -> UIView {
         let view = UIView(); view.backgroundColor = .black
         let player = VLCMediaPlayer()
@@ -349,7 +365,9 @@ struct VLCView: UIViewRepresentable {
         player.media = media
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { player.play() }
         context.coordinator.player = player
+        DispatchQueue.main.async { self.player = player }
         context.coordinator.status = $status
+        context.coordinator.position = $position
         return view
     }
     func updateUIView(_ uiView: UIView, context: Context) {}
@@ -357,10 +375,11 @@ struct VLCView: UIViewRepresentable {
     class Coordinator: NSObject, VLCMediaPlayerDelegate {
         var player: VLCMediaPlayer?
         var status: Binding<String>?
+        var position: Binding<Double>?
         func mediaPlayerStateChanged(_ aNotification: Notification) {
             guard let p = player else { return }
             let s = "状态 \(p.state.rawValue) 时长 \(p.media?.length.intValue ?? 0)ms 可播 \(p.isSeekable)"
-            DispatchQueue.main.async { self.status?.wrappedValue = s }
+            DispatchQueue.main.async { self.status?.wrappedValue = s; self.position?.wrappedValue = Double(p.position) }
         }
     }
 }
