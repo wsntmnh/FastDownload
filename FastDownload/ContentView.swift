@@ -338,7 +338,14 @@ struct VLCPlayerView: View {
         ZStack {
             VLCView(url: url, status: $status, player: $player, position: $position)
             VStack {
-                HStack { Spacer(); Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white) } }
+                HStack { Spacer()
+                    Menu {
+                        Button("音轨") { showAudio = true }
+                        Button("字幕") { showSubs = true }
+                        Button("添加字幕") { showSubFile = true }
+                        Menu("倍速") { ForEach([0.5,0.75,1.0,1.25,1.5,2.0], id: \.self) { r in Button("\(r)x") { player?.rate = Float(r) } } }
+                    } label: { Image(systemName: "gearshape.fill").font(.title).foregroundStyle(.white) }
+                    Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white) } }
                     .padding()
                 Spacer()
                 if showControls {
@@ -363,7 +370,6 @@ struct VLCPlayerView: View {
                         } label: { Image(systemName: playing ? "pause.fill" : "play.fill").font(.largeTitle) }
                         Button { player?.jumpForward(10) } label: { Image(systemName: "goforward.10").font(.title) }
                     }.foregroundStyle(.white).padding(.bottom, 8)
-                    HStack(spacing: 30) { Button("音轨") { showAudio = true }; Button("字幕") { showSubs = true }; Button("添加字幕") { showSubFile = true }; Menu("倍速") { ForEach([0.5,0.75,1.0,1.25,1.5,2.0], id: \.self) { r in Button("\(r)x") { player?.rate = Float(r) } } } }.foregroundStyle(.white)
                 }
             }.onTapGesture { showControls.toggle() }
         }.background(.black).ignoresSafeArea()
