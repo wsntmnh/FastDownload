@@ -86,7 +86,7 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showAdd) { AddDownloadView() }
             .sheet(isPresented: $showSettings) { SettingsView() }
-            .sheet(item: $previewURL) { url in VLCPlayerView(url: url) }
+            .fullScreenCover(item: $previewURL) { url in VLCPlayerView(url: url) }
             .onAppear { manager.checkClipboard() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { manager.checkClipboard() }
@@ -290,7 +290,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.6.9")
+                    LabeledContent("版本", value: "1.7.0")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -332,10 +332,14 @@ struct VLCPlayerView: View {
     @State private var showSubs = false
     @State private var showSubFile = false
     @State private var showControls = true
+    @Environment(\.dismiss) private var dismiss
+    @State private var tick = 0
     var body: some View {
         ZStack {
             VLCView(url: url, status: $status, player: $player, position: $position)
             VStack {
+                HStack { Spacer(); Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white) } }
+                    .padding()
                 Spacer()
                 if showControls {
                 HStack {
@@ -362,7 +366,8 @@ struct VLCPlayerView: View {
                     HStack(spacing: 30) { Button("音轨") { showAudio = true }; Button("字幕") { showSubs = true }; Button("添加字幕") { showSubFile = true }; Menu("倍速") { ForEach([0.5,0.75,1.0,1.25,1.5,2.0], id: \.self) { r in Button("\(r)x") { player?.rate = Float(r) } } } }.foregroundStyle(.white)
                 }
             }.onTapGesture { showControls.toggle() }
-        }.background(.black)
+        }.background(.black).ignoresSafeArea()
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in tick += 1; if let pl = player { position = Double(pl.position) } }
         .confirmationDialog("音轨", isPresented: $showAudio) {
             ForEach(Array(((player?.audioTrackNames as? [String]) ?? []).enumerated()), id: \.offset) { i, name in
                 Button("音轨：\(name)") {
