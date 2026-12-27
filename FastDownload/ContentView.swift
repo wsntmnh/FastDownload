@@ -290,7 +290,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.6.7")
+                    LabeledContent("版本", value: "1.6.8")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -327,6 +327,7 @@ struct VLCPlayerView: View {
     @State private var player: VLCMediaPlayer?
     @State private var position: Double = 0
     @State private var playing = true
+    @State private var showTracks = false
     var body: some View {
         ZStack {
             VLCView(url: url, status: $status, player: $player, position: $position)
@@ -343,11 +344,26 @@ struct VLCPlayerView: View {
                         } label: { Image(systemName: playing ? "pause.fill" : "play.fill").font(.largeTitle) }
                         Button { player?.jumpForward(10) } label: { Image(systemName: "goforward.10").font(.title) }
                     }.foregroundStyle(.white).padding(.bottom, 8)
+                    Button("音轨 / 字幕") { showTracks = true }.foregroundStyle(.white)
                     Text(status).foregroundStyle(.white).font(.caption)
                     .padding(8).background(.black.opacity(0.6)).clipShape(RoundedRectangle(cornerRadius: 8))
                     .padding(.bottom, 30)
             }
         }.background(.black)
+        .confirmationDialog("音轨 / 字幕", isPresented: $showTracks) {
+            ForEach(Array((player?.audioTrackNames ?? []).enumerated()), id: \.offset) { i, name in
+                Button("音轨：\(name)") {
+                    if let idx = player?.audioTrackIndexes, i < idx.count { player?.currentAudioTrackIndex = (idx[i] as NSNumber).int32Value }
+                }
+            }
+            ForEach(Array((player?.videoSubTitlesNames ?? []).enumerated()), id: \.offset) { i, name in
+                Button("字幕：\(name)") {
+                    if let idx = player?.videoSubTitlesIndexes, i < idx.count { player?.currentVideoSubTitleIndex = (idx[i] as NSNumber).int32Value }
+                }
+            }
+            Button("关闭字幕") { player?.currentVideoSubTitleIndex = -1 }
+            Button("取消", role: .cancel) {}
+        }
     }
 }
 struct VLCView: UIViewRepresentable {
