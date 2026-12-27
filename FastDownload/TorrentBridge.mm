@@ -179,6 +179,7 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
     atp.save_path = toStd(savePath);
     atp.flags &= ~lt::torrent_flags::paused;
     atp.flags |= lt::torrent_flags::auto_managed;
+    atp.flags |= lt::torrent_flags::sequential_download;
     // BEP19 web seed：种子/magnet 里的直链源 libtorrent 会自动用 HTTP 拉数据
     lt::torrent_handle handle = _session->add_torrent(atp, ec);
     if (ec) {
