@@ -290,7 +290,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.7.5")
+                    LabeledContent("版本", value: "1.7.6")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -336,11 +336,12 @@ struct VLCPlayerView: View {
     @State private var tick = 0
     @State private var lastTap = Date()
     @State private var locked = false
+    @State private var showLock = false
     var body: some View {
         ZStack {
             VLCView(url: url, status: $status, player: $player, position: $position).allowsHitTesting(false)
-            if locked { VStack { HStack { Spacer(); Button { locked = false; showControls = true; lastTap = Date() } label: { Image(systemName: "lock.fill").font(.title).foregroundStyle(.white) }.padding(.top, 50).padding(.horizontal) }; Spacer() } }
-            Color.clear.contentShape(Rectangle()).allowsHitTesting(!showControls && !locked).onTapGesture { if !locked { showControls = true }; lastTap = Date() }
+            if locked && showLock { VStack { HStack { Spacer(); Button { locked = false; showControls = true; lastTap = Date() } label: { Image(systemName: "lock.fill").font(.title).foregroundStyle(.white) }.padding(.top, 50).padding(.horizontal) }; Spacer() } }
+            Color.clear.contentShape(Rectangle()).allowsHitTesting(!showControls).onTapGesture { if locked { showLock.toggle() } else { showControls = true }; lastTap = Date() }
             VStack {
                 if showControls {
                 HStack { Spacer()
@@ -379,18 +380,13 @@ struct VLCPlayerView: View {
                     }.foregroundStyle(.white).padding(.bottom, 8)
                 }
             }.onTapGesture { showControls.toggle(); lastTap = Date() }
-        }.background(.black).ignoresSafeArea()
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in tick += 1; if let pl = player { position = Double(pl.position) }; if Date().timeIntervalSince(lastTap) > 3 { showControls = false } }
+        }.background(.black).ignoresSafeArea().preferredColorScheme(.dark)
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in tick += 1; if let pl = player { position = Double(pl.position); UserDefaults.standard.set(Double(pl.position), forKey: "pos_" + url.lastPathComponent) }; if Date().timeIntervalSince(lastTap) > 3 { showControls = false } }
         .confirmationDialog("音轨", isPresented: $showAudio) {
             Button("关闭音频") { player?.currentAudioTrackIndex = -1 }
             ForEach(Array(((player?.audioTrackNames as? [String]) ?? []).enumerated()), id: \.offset) { i, name in
                 Button("音轨：\(name)") {
                     if let idx = player?.audioTrackIndexes as? [NSNumber], i < idx.count { player?.currentAudioTrackIndex = idx[i].int32Value }
-                }
-            }
-            ForEach(Array(((player?.videoSubTitlesNames as? [String]) ?? []).enumerated()), id: \.offset) { i, name in
-                Button("字幕：\(name)") {
-                    if let idx = player?.videoSubTitlesIndexes as? [NSNumber], i < idx.count { player?.currentVideoSubTitleIndex = idx[i].int32Value }
                 }
             }
             Button("取消", role: .cancel) {}
@@ -425,7 +421,7 @@ struct VLCView: UIViewRepresentable {
         player.media = media
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { player.play() }
         context.coordinator.player = player
-        DispatchQueue.main.async { self.player = player }
+        DispatchQueue.main.async { self.player = player; let saved = UserDefaults.standard.double(forKey: "pos_" + url.lastPathComponent); if saved > 0.01 && saved < 0.99 { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { player.position = Float(saved) } } }
         context.coordinator.status = $status
         context.coordinator.position = $position
         return view
