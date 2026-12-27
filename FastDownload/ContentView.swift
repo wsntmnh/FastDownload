@@ -290,7 +290,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.7.0")
+                    LabeledContent("版本", value: "1.7.1")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -337,7 +337,7 @@ struct VLCPlayerView: View {
     @State private var lastTap = Date()
     var body: some View {
         ZStack {
-            VLCView(url: url, status: $status, player: $player, position: $position)
+            VLCView(url: url, status: $status, player: $player, position: $position).allowsHitTesting(false)
             VStack {
                 if showControls {
                 HStack { Spacer()
