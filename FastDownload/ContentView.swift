@@ -299,7 +299,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.8.1")
+                    LabeledContent("版本", value: "1.8.2")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -514,7 +514,7 @@ struct QuarkWebView: UIViewRepresentable {
     let url: URL
     func makeUIView(context: Context) -> WKWebView {
         let v = WKWebView()
-        v.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15"
+        v.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120 Safari/537.36"
         v.load(URLRequest(url: url))
         return v
     }
