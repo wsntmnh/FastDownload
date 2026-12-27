@@ -1,7 +1,7 @@
 import SwiftUI
 import QuickLook
 import AVKit
-import VLCKitSPM
+import MobileVLCKit
 
 struct ContentView: View {
     @EnvironmentObject var manager: DownloadManager
