@@ -302,7 +302,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.8.6")
+                    LabeledContent("版本", value: "1.8.7")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -610,7 +610,7 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
     private var controller: AVPictureInPictureController?
     private weak var player: VLCMediaPlayer?
     private weak var host: UIView?
-    private var link: CADisplayLink?
+    private var timer: DispatchSourceTimer?
     private var frame = 0
     private var busy = false
     private let queue = DispatchQueue(label: "pip.snapshot")
@@ -631,32 +631,34 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
         let c = AVPictureInPictureController(contentSource: source)
         c.canStartPictureInPictureAutomaticallyFromInline = true
         controller = c
-        let dl = CADisplayLink(target: self, selector: #selector(tick))
-        dl.add(to: .main, forMode: .common)
-        link = dl
+        // 后台 CADisplayLink 会停，改后台定时器持续喂帧
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now(), repeating: .milliseconds(66))
+        t.setEventHandler { [weak self] in self?.tick() }
+        t.resume()
+        timer = t
     }
     func start(player: VLCMediaPlayer?) {
         if let player { self.player = player }
         guard let controller, !controller.isPictureInPictureActive else { return }
         controller.startPictureInPicture()
     }
-    @objc private func tick() {
-        if let host { layer.frame = host.bounds }
-        frame += 1
-        guard frame % 4 == 0, !busy, let player, player.isPlaying else { return }
+    private func tick() {
+        DispatchQueue.main.async { [weak self] in if let host = self?.host { self?.layer.frame = host.bounds } }
+        guard !busy, let player, player.isPlaying else { return }
         busy = true
         let size = player.videoSize
         let w: Int32 = 640
         let h: Int32 = size.width > 0 ? max(2, Int32(640 * size.height / size.width)) : 360
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("pip-frame.jpg").path
         let seconds = Double(player.time.intValue) / 1000.0
-        queue.async { [weak self] in
+        { [weak self] in
             player.saveVideoSnapshot(at: path, withWidth: w, andHeight: h)
             guard let self, let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
                   let image = UIImage(data: data), let cg = image.cgImage else { self?.busy = false; return }
             self.enqueue(cgImage: cg, seconds: seconds)
             self.busy = false
-        }
+        }()
     }
     private func enqueue(cgImage: CGImage, seconds: Double) {
         var pixelBuffer: CVPixelBuffer?
