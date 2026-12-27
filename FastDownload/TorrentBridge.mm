@@ -97,6 +97,12 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
                  "router.bittorrent.com:6881,dht.transmissionbt.com:6881,"
                  "router.utorrent.com:6881,dht.libtorrent.org:25401");
     pack.set_int(sp::checking_mem_usage, 512);
+    pack.set_bool(sp::prefer_udp_trackers, true);
+    pack.set_int(sp::num_want, 500);
+    pack.set_int(sp::max_queued_disk_bytes, 64 * 1024 * 1024);
+    pack.set_int(sp::send_buffer_watermark, 1024 * 1024);
+    pack.set_int(sp::whole_pieces_threshold, 20);
+    pack.set_int(sp::file_pool_size, 100);
     pack.set_bool(sp::announce_to_all_trackers, true);
     pack.set_bool(sp::announce_to_all_tiers, true);
     pack.set_bool(sp::apply_ip_filter_to_trackers, false);
