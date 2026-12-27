@@ -119,24 +119,6 @@
 		};
 /* End PBXNativeTarget section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		VLCKIT000000000000000001 /* XCRemoteSwiftPackageReference "vlckit-spm" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/virtualox/vlckit-spm.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 4.0.0;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
-
-/* Begin XCSwiftPackageProductDependency section */
-		VLCKIT000000000000000002 /* VLCKitSPM */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = VLCKIT000000000000000001 /* XCRemoteSwiftPackageReference "vlckit-spm" */;
-			productName = VLCKitSPM;
-		};
-/* End XCSwiftPackageProductDependency section */
 
 
 /* Begin PBXProject section */
@@ -157,9 +139,6 @@
 				};
 			};
 			buildConfigurationList = D7C01B7860C140C5B3FA420B /* Build configuration list for PBXProject "FastDownload" */;
-			packageReferences = (
-				VLCKIT000000000000000001 /* XCRemoteSwiftPackageReference "vlckit-spm" */,
-			);
 			compatibilityVersion = "Xcode 16.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
