@@ -9,7 +9,7 @@ LT_COMMIT="9d7443f467147d1784fb7516d2a882db1abb5a8b"
 OUT="build/libtorrent"
 if [ -f "$OUT/lib/libtorrent-rasterbar.a" ] && [ -f "$OUT/.commit" ] \
    && grep -qx "$LT_COMMIT" "$OUT/.commit"; then
-  echo "✅ libtorrent 已缓存（$LT_TAG）"
+  echo "✅ libtorrent 已缓存（${LT_TAG}）"
   exit 0
 fi
 
