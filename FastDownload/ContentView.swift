@@ -302,7 +302,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.8.8")
+                    LabeledContent("版本", value: "1.8.9")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -486,7 +486,7 @@ struct VLCView: UIViewRepresentable {
         media.addOptions(["network-caching": 3000])
         player.media = media
         player.play()
-        pip.setup(host: view, player: player)
+        DispatchQueue.main.async { pip.setup(host: view, player: player) }
         context.coordinator.player = player
         DispatchQueue.main.async { self.player = player; let saved = UserDefaults.standard.double(forKey: "pos_" + url.lastPathComponent); if saved > 0.01 && saved < 0.99 { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { player.position = Float(saved) } } }
         context.coordinator.status = $status
@@ -617,6 +617,7 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
     private var timebase: CMTimebase?
 
     func setup(host: UIView, player: VLCMediaPlayer) {
+        guard controller == nil else { self.player = player; return }
         self.host = host; self.player = player
         layer.videoGravity = .resizeAspect
         layer.opacity = 0.01
@@ -632,8 +633,8 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
         c.canStartPictureInPictureAutomaticallyFromInline = true
         controller = c
         // 后台 CADisplayLink 会停，改后台定时器持续喂帧
-        let t = DispatchSource.makeTimerSource(queue: queue)
-        t.schedule(deadline: .now(), repeating: .milliseconds(66))
+        let t = DispatchSource.makeTimerSource(queue: .main)
+        t.schedule(deadline: .now() + 1, repeating: .milliseconds(100))
         t.setEventHandler { [weak self] in self?.tick() }
         t.resume()
         timer = t
