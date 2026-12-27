@@ -293,7 +293,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.7.9")
+                    LabeledContent("版本", value: "1.8.0")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -475,7 +475,7 @@ struct VLCView: UIViewRepresentable {
         let media = VLCMedia(url: url)
         media.addOptions(["network-caching": 3000])
         player.media = media
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { player.play() }
+        player.play()
         context.coordinator.player = player
         DispatchQueue.main.async { self.player = player; let saved = UserDefaults.standard.double(forKey: "pos_" + url.lastPathComponent); if saved > 0.01 && saved < 0.99 { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { player.position = Float(saved) } } }
         context.coordinator.status = $status
