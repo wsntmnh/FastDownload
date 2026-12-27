@@ -86,7 +86,7 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showAdd) { AddDownloadView() }
             .sheet(isPresented: $showSettings) { SettingsView() }
-            .sheet(item: $previewURL) { url in KSVideoPlayerView(url: url).ignoresSafeArea() }
+            .sheet(item: $previewURL) { url in KSVideoPlayerView(url: url, options: KSOptions()).ignoresSafeArea() }
             .onAppear { manager.checkClipboard() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { manager.checkClipboard() }
