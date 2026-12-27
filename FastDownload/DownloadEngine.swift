@@ -62,6 +62,7 @@ final class DownloadManager: NSObject, ObservableObject {
 
     func add(link raw: String, userAgent: String? = nil, preferredName: String? = nil) -> String? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        text = Self.normalizeMagnet(text)
         guard !text.isEmpty else { return "链接为空" }
         if let decoded = Self.decodeThunder(text) { text = decoded }
         // 一段文本里多个 magnet 自动拆成多个任务
@@ -116,6 +117,13 @@ final class DownloadManager: NSObject, ObservableObject {
         return decoded
     }
 
+    static func normalizeMagnet(_ text: String) -> String {
+        var t = text
+        for bad in ["http://magnet/?", "https://magnet/?", "http://magnet?", "https://magnet?", "magnet://?"] {
+            t = t.replacingOccurrences(of: bad, with: "magnet:?", options: .caseInsensitive)
+        }
+        return t
+    }
     static func extractMagnets(_ text: String) -> [String] {
         guard let regex = try? NSRegularExpression(
             pattern: "magnet:\\?[^\\s\"']+", options: [.caseInsensitive]) else { return [] }
@@ -126,7 +134,9 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 
     func checkClipboard() {
-        guard let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+        guard let rawText = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        let text = Self.normalizeMagnet(rawText)
+        guard
               !text.isEmpty, text.count < 8192 else { return }
         let lower = text.lowercased()
         let magnets = Self.extractMagnets(text)
