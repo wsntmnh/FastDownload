@@ -299,7 +299,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.8.4")
+                    LabeledContent("版本", value: "1.8.5")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -503,10 +503,43 @@ struct VLCView: UIViewRepresentable {
 }
 
 struct QuarkView: View {
+    @State private var link = ""
+    @EnvironmentObject var manager: DownloadManager
     var body: some View {
         NavigationStack {
-            QuarkWebView(url: URL(string: "https://pan.quark.cn/")!)
+            VStack {
+                HStack { TextField("夸克分享链接", text: $link).textFieldStyle(.roundedBorder)
+                    Button("解析下载") { parseQuark() } }.padding()
+                QuarkWebView(url: URL(string: "https://pan.quark.cn/")!)
+            }
                 .navigationTitle("夸克网盘")
+        }
+    }
+}
+extension QuarkView {
+    func parseQuark() {
+        guard let pwd = link.components(separatedBy: "/s/").last?.components(separatedBy: "?").first else { return }
+        Task {
+            var req = URLRequest(url: URL(string: "https://pan.quark.cn/1/clouddrive/share/sharepage/token?pr=ucpro&fr=pc")!)
+            req.httpMethod = "POST"; req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["pwd_id": pwd, "passcode": ""])
+            guard let (d1, _) = try? await URLSession.shared.data(for: req),
+                  let j1 = try? JSONSerialization.jsonObject(with: d1) as? [String: Any],
+                  let stoken = (j1["data"] as? [String: Any])?["stoken"] as? String else { return }
+            let detail = URL(string: "https://pan.quark.cn/1/clouddrive/share/sharepage/detail?pr=ucpro&fr=pc&pwd_id=\(pwd)&stoken=\(stoken)&pdir_fid=0&_page=1&_size=50")!
+            guard let (d2, _) = try? await URLSession.shared.data(from: detail),
+                  let j2 = try? JSONSerialization.jsonObject(with: d2) as? [String: Any],
+                  let list = ((j2["data"] as? [String: Any])?["list"] as? [[String: Any]])?.first,
+                  let fid = list["fid"] as? String else { return }
+            let token = list["share_fid_token"] as? String ?? ""
+            var req3 = URLRequest(url: URL(string: "https://drive-pc.quark.cn/1/clouddrive/file/download?entry=ft&fr=pc&pr=ucpro")!)
+            req3.httpMethod = "POST"; req3.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req3.setValue("Mozilla/5.0 quark-cloud-drive/3.20.0 Chrome/112 Channel/pckk_other_ch", forHTTPHeaderField: "User-Agent")
+            req3.httpBody = try? JSONSerialization.data(withJSONObject: ["fids": [fid], "fids_token": [token], "pwd_id": pwd, "stoken": stoken])
+            guard let (d3, _) = try? await URLSession.shared.data(for: req3),
+                  let j3 = try? JSONSerialization.jsonObject(with: d3) as? [String: Any],
+                  let url = ((j3["data"] as? [[String: Any]])?.first)?["download_url"] as? String else { return }
+            await MainActor.run { _ = manager.add(link: url) }
         }
     }
 }
