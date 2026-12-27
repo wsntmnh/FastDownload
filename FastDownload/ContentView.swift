@@ -286,7 +286,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.6.3")
+                    LabeledContent("版本", value: "1.6.4")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -317,15 +317,46 @@ struct SettingsView: View {
 
 
 extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
-struct VLCPlayerView: UIViewRepresentable {
+struct VLCPlayerView: View {
     let url: URL
+    @State private var status = "加载中…"
+    var body: some View {
+        ZStack {
+            VLCView(url: url, status: $status)
+            VStack {
+                Spacer()
+                Text(status).foregroundStyle(.white).font(.caption)
+                    .padding(8).background(.black.opacity(0.6)).clipShape(RoundedRectangle(cornerRadius: 8))
+                    .padding(.bottom, 30)
+            }
+        }.background(.black)
+    }
+}
+struct VLCView: UIViewRepresentable {
+    let url: URL
+    @Binding var status: String
     func makeUIView(context: Context) -> UIView {
         let view = UIView(); view.backgroundColor = .black
-        let player = VLCMediaPlayer(); player.drawable = view
-        player.media = VLCMedia(url: url); player.play()
-        context.coordinator.player = player; return view
+        let player = VLCMediaPlayer()
+        player.delegate = context.coordinator
+        player.drawable = view
+        let media = VLCMedia(url: url)
+        media.addOptions(["network-caching": 3000])
+        player.media = media
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { player.play() }
+        context.coordinator.player = player
+        context.coordinator.status = $status
+        return view
     }
     func updateUIView(_ uiView: UIView, context: Context) {}
     func makeCoordinator() -> Coordinator { Coordinator() }
-    class Coordinator { var player: VLCMediaPlayer? }
+    class Coordinator: NSObject, VLCMediaPlayerDelegate {
+        var player: VLCMediaPlayer?
+        var status: Binding<String>?
+        func mediaPlayerStateChanged(_ aNotification: Notification) {
+            guard let p = player else { return }
+            let s = "状态 \(p.state.rawValue) 时长 \(p.media?.length.intValue ?? 0)ms 可播 \(p.isSeekable)"
+            DispatchQueue.main.async { self.status?.wrappedValue = s }
+        }
+    }
 }
