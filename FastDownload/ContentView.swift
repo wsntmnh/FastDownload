@@ -376,7 +376,7 @@ extension URL: @retroactive Identifiable { public var id: String { absoluteStrin
 struct VLCPlayerView: View {
     func startPiP() { pip.start(player: player) }
     func searchSubs() {
-        let name = subQuery.isEmpty ? url.deletingPathExtension().lastPathComponent : subQuery
+        let name = subQuery.isEmpty ? currentURL.deletingPathExtension().lastPathComponent : subQuery
         let q = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
         guard let u = URL(string: "https://www.opensubtitles.org/en/search2/sublanguageid-chi/moviename-" + q) else { return }
         URLSession.shared.dataTask(with: u) { data, _, _ in
@@ -391,6 +391,14 @@ struct VLCPlayerView: View {
             DispatchQueue.main.async { onlineSubs = results.isEmpty ? [("未找到字幕","")] : results; showOnline = true }
         }.resume()
     }
+    func currentVolume() -> Float {
+        let vol = MPVolumeView()
+        return (vol.subviews.first(where: { $0 is UISlider }) as? UISlider)?.value ?? 0.5
+    }
+    func setVolume(_ v: Float) {
+        let vol = MPVolumeView()
+        if let slider = vol.subviews.first(where: { $0 is UISlider }) as? UISlider { slider.value = v }
+    }
     func badge(_ text: String) -> some View {
         Text(text).font(.caption.bold()).foregroundStyle(.white)
             .padding(.horizontal, 8).padding(.vertical, 4)
@@ -399,6 +407,43 @@ struct VLCPlayerView: View {
     }
     func timeText(_ ms: Int32) -> String { let s = Int(ms)/1000; return String(format: "%d:%02d:%02d", s/3600, (s%3600)/60, s%60) }
     let url: URL
+    @State private var currentURL: URL
+    @State private var showPlaylist = false
+    @State private var showInfo = false
+    @State private var aspectMode = 0
+    @State private var abA: Double?
+    @State private var abB: Double?
+    @State private var gestureHint = ""
+    @State private var dragBase: Double?
+    @State private var screenshotURL: URL?
+    init(url: URL) { self.url = url; _currentURL = State(initialValue: url) }
+    var playlist: [URL] {
+        let dir = currentURL.deletingLastPathComponent()
+        let exts: Set<String> = ["mp4","mkv","mov","avi","ts","m4v","webm","flv","wmv","mpg","mpeg","3gp","m2ts"]
+        let all = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        let vids = all.filter { exts.contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        return vids.isEmpty ? [currentURL] : vids
+    }
+    func playItem(_ u: URL) { currentURL = u; position = 0; playing = true; abA = nil; abB = nil; showControls = true; lastTap = Date() }
+    func stepItem(_ d: Int) {
+        let list = playlist
+        guard let i = list.firstIndex(where: { $0.path == currentURL.path }) else { return }
+        let n = i + d
+        if n >= 0, n < list.count { playItem(list[n]) } else { hint(d > 0 ? "没有下一集" : "没有上一集") }
+    }
+    func hint(_ t: String) {
+        gestureHint = t
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if gestureHint == t { gestureHint = "" } }
+    }
+    func takeScreenshot() {
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("shot-\(Int(Date().timeIntervalSince1970)).jpg")
+        player?.saveVideoSnapshot(at: dest.path, withWidth: 0, andHeight: 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            if FileManager.default.fileExists(atPath: dest.path) { screenshotURL = dest } else { hint("截图失败") }
+        }
+    }
+    var aspectLabel: String { ["适应", "填充", "拉伸"][aspectMode % 3] }
     @State private var status = "加载中…"
     @State private var player: VLCMediaPlayer?
     @State private var position: Double = 0
@@ -420,17 +465,57 @@ struct VLCPlayerView: View {
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
         ZStack {
-            VLCView(url: url, status: $status, player: $player, position: $position, pip: pip).allowsHitTesting(false)
+            VLCView(url: currentURL, status: $status, player: $player, position: $position, pip: pip)
+                .id(currentURL.path)
+                .scaleEffect(x: aspectMode % 3 == 1 ? 1.3 : 1, y: aspectMode % 3 == 1 ? 1.3 : (aspectMode % 3 == 2 ? 1.25 : 1))
+                .clipped().allowsHitTesting(false)
             if locked && showLock { VStack { HStack { Spacer(); Button { locked = false; showControls = true; lastTap = Date() } label: { Image(systemName: "lock.fill").font(.title).foregroundStyle(.white) }.padding(.top, 50).padding(.horizontal) }; Spacer() } }
             GeometryReader { geo in
-                HStack(spacing: 0) {
-                    Color.clear.contentShape(Rectangle()).gesture(DragGesture().onChanged { v in UIScreen.main.brightness = min(max(UIScreen.main.brightness - v.translation.height/5000, 0), 1) })
-                    Color.clear.contentShape(Rectangle()).gesture(DragGesture().onChanged { v in
-                        let vol = MPVolumeView(); if let slider = vol.subviews.first(where: { $0 is UISlider }) as? UISlider { slider.value = min(max(slider.value - Float(v.translation.height)/5000, 0), 1) }
+                Color.clear.contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 20).onChanged { v in
+                        guard !locked else { return }
+                        if abs(v.translation.width) > abs(v.translation.height) * 1.5 {
+                            hint(v.translation.width > 0 ? "快进" : "快退"); return
+                        }
+                        let left = v.startLocation.x < geo.size.width / 2
+                        if dragBase == nil { dragBase = left ? Double(UIScreen.main.brightness) : Double(currentVolume()) }
+                        let delta = -v.translation.height / 300
+                        if left {
+                            UIScreen.main.brightness = min(max((dragBase ?? 0.5) + delta, 0), 1)
+                            hint("亮度 \(Int(UIScreen.main.brightness * 100))%")
+                        } else {
+                            setVolume(Float(min(max((dragBase ?? 0.5) + delta, 0), 1)))
+                            hint("音量 \(Int(currentVolume() * 100))%")
+                        }
+                    }.onEnded { v in
+                        dragBase = nil
+                        guard !locked else { return }
+                        if abs(v.translation.width) > abs(v.translation.height) * 1.5, abs(v.translation.width) > 40 {
+                            let sec = Int32(v.translation.width / 10)
+                            if sec >= 0 { player?.jumpForward(sec) } else { player?.jumpBackward(-sec) }
+                            hint(sec >= 0 ? "快进 \(sec)秒" : "快退 \(-sec)秒")
+                        }
                     })
-                }
-            }.allowsHitTesting(!showControls)
-            Color.clear.contentShape(Rectangle()).allowsHitTesting(!showControls).onTapGesture { if locked { showLock.toggle() } else { showControls = true }; lastTap = Date() }
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+                        guard !locked, let player else { return }
+                        player.rate = player.rate >= 2 ? 1 : 2
+                        hint(player.rate >= 2 ? "2x倍速" : "1x")
+                    })
+                    .onTapGesture(count: 2) { loc in
+                        guard !locked else { return }
+                        if loc.x < geo.size.width / 2 { player?.jumpBackward(10); hint("快退10秒") }
+                        else { player?.jumpForward(10); hint("快进10秒") }
+                    }
+                    .onTapGesture {
+                        if locked { showLock.toggle() } else { showControls.toggle() }
+                        lastTap = Date()
+                    }
+            }
+            if !gestureHint.isEmpty {
+                Text(gestureHint).font(.headline).foregroundStyle(.white)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.black.opacity(0.6), in: Capsule())
+            }
             VStack {
                 if showControls {
                 HStack { Spacer()
@@ -440,8 +525,19 @@ struct VLCPlayerView: View {
                         Button("音轨") { showAudio = true }
                         Button("字幕") { showSubs = true }
                         Button("添加字幕") { showSubFile = true }
-                        Button("在线字幕") { subQuery = url.deletingPathExtension().lastPathComponent; showSubSearch = true }
+                        Button("在线字幕") { subQuery = currentURL.deletingPathExtension().lastPathComponent; showSubSearch = true }
                         
+                        Button("播放列表") { showPlaylist = true }
+                        Button("上一集") { stepItem(-1) }
+                        Button("下一集") { stepItem(1) }
+                        Button("画面比例：\(aspectLabel)") { aspectMode = (aspectMode + 1) % 3; hint(aspectLabel) }
+                        Button(abA == nil ? "AB循环：设A点" : (abB == nil ? "AB循环：设B点" : "AB循环：关闭")) {
+                            if abA == nil { abA = position; hint("A点已设") }
+                            else if abB == nil { abB = position; hint("AB循环中") }
+                            else { abA = nil; abB = nil; hint("AB循环关闭") }
+                        }
+                        Button("截图") { takeScreenshot() }
+                        Button("媒体信息") { showInfo = true }
                         Menu("倍速") { ForEach([0.5,0.75,1.0,1.25,1.5,2.0], id: \.self) { r in Button("\(r)x") { player?.rate = Float(r) } } }
                     } label: { Image(systemName: "gearshape.fill").font(.title).foregroundStyle(.white) }
                     Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white) } }
@@ -468,19 +564,50 @@ struct VLCPlayerView: View {
                         }.frame(height: 20)
                         Text(timeText(player?.media?.length.intValue ?? 0)).foregroundStyle(.white).font(.caption)
                     }.padding(.horizontal)
-                    HStack(spacing: 40) {
+                    HStack(spacing: 36) {
+                        Button { stepItem(-1) } label: { Image(systemName: "backward.end.fill").font(.title2) }
                         Button { player?.jumpBackward(10) } label: { Image(systemName: "gobackward.10").font(.title) }
                         Button {
                             if playing { player?.pause() } else { player?.play() }
                             playing.toggle()
                         } label: { Image(systemName: playing ? "pause.fill" : "play.fill").font(.largeTitle) }
                         Button { player?.jumpForward(10) } label: { Image(systemName: "goforward.10").font(.title) }
+                        Button { stepItem(1) } label: { Image(systemName: "forward.end.fill").font(.title2) }
                     }.foregroundStyle(.white).padding(.bottom, 8)
                 }
-            }.onTapGesture { showControls.toggle(); lastTap = Date() }
+            }
         }.background(.black).ignoresSafeArea().preferredColorScheme(.dark)
         .onChange(of: scenePhase) { _, phase in if phase == .background && playing { pip.start(player: player) } }
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in tick += 1; if let pl = player { position = Double(pl.position); if tick % 5 == 0 { UserDefaults.standard.set(Double(pl.position), forKey: "pos_" + url.lastPathComponent) } }; if Date().timeIntervalSince(lastTap) > 3 { showControls = false } }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in tick += 1; if let pl = player { position = Double(pl.position); if tick % 5 == 0 { UserDefaults.standard.set(Double(pl.position), forKey: "pos_" + currentURL.lastPathComponent) } }; if let a = abA, let b = abB, b > a, position >= b { player?.position = Float(a); position = a }; if Date().timeIntervalSince(lastTap) > 3 { showControls = false } }
+        .sheet(isPresented: $showPlaylist) {
+            NavigationStack {
+                List(playlist, id: \.path) { u in
+                    Button { playItem(u); showPlaylist = false } label: {
+                        HStack {
+                            Text(u.lastPathComponent).lineLimit(2)
+                                .foregroundStyle(u.path == currentURL.path ? .blue : .primary)
+                            Spacer()
+                            if u.path == currentURL.path { Image(systemName: "play.fill").foregroundStyle(.blue) }
+                        }
+                    }
+                }.navigationTitle("播放列表（\(playlist.count)）")
+            }
+        }
+        .sheet(isPresented: $showInfo) {
+            NavigationStack {
+                ScrollView { Text(PlayDiag.mediaInfo(player: player, url: currentURL)).font(.body.monospaced()).frame(maxWidth: .infinity, alignment: .leading).padding() }
+                    .navigationTitle("媒体信息")
+            }
+        }
+        .sheet(item: $screenshotURL) { u in
+            VStack(spacing: 16) {
+                if let img = UIImage(contentsOfFile: u.path) {
+                    Image(uiImage: img).resizable().scaledToFit()
+                    Button("保存到相册") { UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil); screenshotURL = nil }
+                    ShareLink(item: u) { Label("分享截图", systemImage: "square.and.arrow.up") }
+                } else { Text("截图失败") }
+            }.padding()
+        }
         .confirmationDialog("音轨", isPresented: $showAudio) {
             Button("关闭音频") { player?.currentAudioTrackIndex = -1 }
             ForEach(Array(((player?.audioTrackNames as? [String]) ?? []).enumerated()), id: \.offset) { i, name in
@@ -540,7 +667,7 @@ struct VLCView: UIViewRepresentable {
         player.play()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { pip.setup(host: view, player: player) }
         context.coordinator.player = player
-        DispatchQueue.main.async { self.player = player; let saved = UserDefaults.standard.double(forKey: "pos_" + url.lastPathComponent); if saved > 0.01 && saved < 0.99 { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { player.position = Float(saved) } } }
+        DispatchQueue.main.async { self.player = player; let saved = UserDefaults.standard.double(forKey: "pos_" + currentURL.lastPathComponent); if saved > 0.01 && saved < 0.99 { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { player.position = Float(saved) } } }
         context.coordinator.status = $status
         context.coordinator.position = $position
         return view
@@ -797,6 +924,7 @@ struct TaskDetailView: View {
             found = all.first { $0.lastPathComponent == file.name }
         }
         guard let src = found else { return nil }
+        if !src.pathExtension.isEmpty { return src } // 保留同目录，播放列表/上下集可用
         // 硬链接到带正确后缀的临时名，边下边看也能播（同现有边下边看做法）
         let link = fm.temporaryDirectory.appendingPathComponent("play-\(UUID().uuidString).\((file.name as NSString).pathExtension)")
         try? fm.removeItem(at: link)
