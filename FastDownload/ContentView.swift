@@ -116,6 +116,7 @@ struct DownloadRow: View {
     @EnvironmentObject var manager: DownloadManager
     @ObservedObject var item: DownloadItem
     @Binding var previewURL: URL?
+    @State private var showDetail = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -126,6 +127,7 @@ struct DownloadRow: View {
                     .font(.headline)
                     .lineLimit(2)
                 Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                 Text(item.state.title)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -198,6 +200,9 @@ struct DownloadRow: View {
             .buttonStyle(.borderless)
         }
         .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture { showDetail = true }
+        .sheet(isPresented: $showDetail) { TaskDetailView(item: item) }
     }
 
     private var iconName: String {
@@ -307,7 +312,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.9.6")
+                    LabeledContent("版本", value: "1.9.7")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -707,6 +712,62 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
     }
 }
 
+
+struct TaskDetailView: View {
+    @EnvironmentObject var manager: DownloadManager
+    @ObservedObject var item: DownloadItem
+    @Environment(\.dismiss) private var dismiss
+    @State private var files: [DownloadManager.FileDetail] = []
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.fileName).font(.headline)
+                        ProgressView(value: item.progress)
+                        HStack {
+                            Text("\(DownloadStore.formatBytes(item.downloadedBytes)) / \(item.totalBytes > 0 ? DownloadStore.formatBytes(item.totalBytes) : "未知")")
+                            Spacer()
+                            if item.state == .downloading { Text(DownloadStore.formatSpeed(item.speed)) }
+                            Text("\(Int(item.progress * 100))%")
+                        }.font(.caption).foregroundStyle(.secondary)
+                        if !item.message.isEmpty {
+                            Text(item.message).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                } header: { Text("任务进度 · \(item.state.title)") }
+                Section("文件（\(files.count)）") {
+                    if files.isEmpty {
+                        Text("正在获取种子信息，稍等…").foregroundStyle(.secondary)
+                    }
+                    ForEach(files) { file in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(file.name).font(.subheadline).lineLimit(3)
+                            if file.path != file.name {
+                                Text(file.path).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            ProgressView(value: file.progress)
+                                .tint(file.progress >= 1 ? .green : .blue)
+                            HStack {
+                                Text("\(DownloadStore.formatBytes(file.done)) / \(DownloadStore.formatBytes(file.size))")
+                                Spacer()
+                                Text(file.progress >= 1 ? "已完成" : "\(Int(file.progress * 100))%")
+                                    .foregroundStyle(file.progress >= 1 ? .green : .secondary)
+                            }.font(.caption).foregroundStyle(.secondary)
+                        }.padding(.vertical, 3)
+                    }
+                }
+            }
+            .navigationTitle("文件详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("关闭") { dismiss() } } }
+            .onAppear { files = manager.fileDetails(item) }
+            .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+                files = manager.fileDetails(item)
+            }
+        }
+    }
+}
 
 struct DownloadedFilesView: View {
     @Environment(\.dismiss) private var dismiss
