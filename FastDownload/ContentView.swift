@@ -391,6 +391,12 @@ struct VLCPlayerView: View {
             DispatchQueue.main.async { onlineSubs = results.isEmpty ? [("未找到字幕","")] : results; showOnline = true }
         }.resume()
     }
+    func badge(_ text: String) -> some View {
+        Text(text).font(.caption.bold()).foregroundStyle(.white)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.7), lineWidth: 1))
+    }
     func timeText(_ ms: Int32) -> String { let s = Int(ms)/1000; return String(format: "%d:%02d:%02d", s/3600, (s%3600)/60, s%60) }
     let url: URL
     @State private var status = "加载中…"
@@ -440,6 +446,11 @@ struct VLCPlayerView: View {
                     } label: { Image(systemName: "gearshape.fill").font(.title).foregroundStyle(.white) }
                     Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white) } }
                     .padding(.top, 50).padding(.horizontal)
+                HStack(spacing: 6) {
+                    Spacer()
+                    if let r = PlayDiag.resolutionBadge(player: player) { badge(r) }
+                    if let a = PlayDiag.audioBadge(player: player) { badge(a) }
+                }.padding(.horizontal).padding(.top, 6)
                 }
                 Spacer()
                 if showControls {
