@@ -1,5 +1,5 @@
 极速下载（FastDownload）
-版本：1.9.7 build 44
+版本：1.9.8 build 45
 bundle：com.shidongliang.fastdownload
 最低 iOS 17，未签名 IPA，用 Sideloadly / AltStore 自签安装。
 
@@ -12,3 +12,4 @@ bundle：com.shidongliang.fastdownload
 - 打开软件自动读取剪贴板 magnet/http/thunder 链接建任务开始下载，点新建自动填入；设置可调线程数和同时下载任务数。
 
 1.9.7 新增：点下载任务进入文件详情，种子内每个文件单独显示大小/已下/百分比/进度条，实时刷新；单文件任务同样显示。
+1.9.8 新增：文件详情里点视频文件直接播放（已完成/边下边看），非视频不播；详情不再显示冗长路径。
