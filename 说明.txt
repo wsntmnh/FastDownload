@@ -1,5 +1,5 @@
 极速下载（FastDownload）
-版本：1.10.0 build 47
+版本：1.10.1 build 48
 bundle：com.shidongliang.fastdownload
 最低 iOS 17，未签名 IPA，用 Sideloadly / AltStore 自签安装。
 
@@ -18,3 +18,5 @@ bundle：com.shidongliang.fastdownload
 播放优化：PiP截图定时器原来播放时每100ms在主线程截2160p图（未开PiP也截）是卡顿主因，改为仅PiP激活时200ms截640宽；VLC硬解VideoToolBox优先、缓存3秒改10秒、关去隔行/后处理、丢晚帧；检测显示分辨率/倍速/缓冲卡顿次数。
 
 1.10.0 新增：显示视频分辨率（文件详情每个视频旁、任务列表、播放页控制栏），如 3840×2160，读不到显示 --。
+
+1.10.1 新增：播放页右上角文字徽标显示音频格式（AC3/EAC3 显示 DOLBY AUDIO、DTS/AAC/TrueHD/Atmos 等如实显示）和分辨率徽标（1080p/2160p 等），不用官方 logo 图。
