@@ -1,5 +1,5 @@
 极速下载（FastDownload）
-版本：1.9.6 build 43
+版本：1.9.7 build 44
 bundle：com.shidongliang.fastdownload
 最低 iOS 17，未签名 IPA，用 Sideloadly / AltStore 自签安装。
 
@@ -10,3 +10,5 @@ bundle：com.shidongliang.fastdownload
 - 磁力转直链：磁力本身无服务器文件，转直链靠离线缓存服务器先下好再给直链，没有免费稳定公开服务，软件不接来路不明缓存站，设置里有说明。
 - 下载列表显示进度/速度/大小/状态；完成文件可打开/分享/删除，存 Documents 并开启文件共享，「文件」App 里可见。
 - 打开软件自动读取剪贴板 magnet/http/thunder 链接建任务开始下载，点新建自动填入；设置可调线程数和同时下载任务数。
+
+1.9.7 新增：点下载任务进入文件详情，种子内每个文件单独显示大小/已下/百分比/进度条，实时刷新；单文件任务同样显示。
