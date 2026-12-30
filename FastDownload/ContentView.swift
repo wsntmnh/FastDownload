@@ -667,7 +667,7 @@ struct VLCView: UIViewRepresentable {
         player.play()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { pip.setup(host: view, player: player) }
         context.coordinator.player = player
-        DispatchQueue.main.async { self.player = player; let saved = UserDefaults.standard.double(forKey: "pos_" + currentURL.lastPathComponent); if saved > 0.01 && saved < 0.99 { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { player.position = Float(saved) } } }
+        DispatchQueue.main.async { self.player = player; let saved = UserDefaults.standard.double(forKey: "pos_" + url.lastPathComponent); if saved > 0.01 && saved < 0.99 { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { player.position = Float(saved) } } }
         context.coordinator.status = $status
         context.coordinator.position = $position
         return view
