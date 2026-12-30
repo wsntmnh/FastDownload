@@ -51,6 +51,58 @@ enum PlayDiag {
         let res = sz.width > 0 && sz.height > 0 ? "\(Int(sz.width))×\(Int(sz.height))" : "--"
         return "解码 硬解优先 分辨率 \(res) 倍速 \(player.rate)x 缓冲卡顿 \(bufferCount)次 状态 \(player.state.rawValue)"
     }
+
+    // MARK: - 播放页徽标（文字徽标，不使用官方 logo 图）
+    static func resolutionBadge(player: VLCMediaPlayer?) -> String? {
+        guard let player else { return nil }
+        let h = Int(player.videoSize.height.rounded())
+        guard h > 0 else { return nil }
+        switch h {
+        case 2000...: return "2160p"
+        case 1400..<2000: return "1440p"
+        case 1000..<1400: return "1080p"
+        case 700..<1000: return "720p"
+        case 460..<700: return "480p"
+        default: return "\(h)p"
+        }
+    }
+    static func audioBadge(player: VLCMediaPlayer?) -> String? {
+        guard let player, player.currentAudioTrackIndex >= 0 else { return nil }
+        let tracks = (player.media?.tracksInformation as? [[String: Any]]) ?? []
+        let audios = tracks.filter { ($0[VLCMediaTracksInformationType] as? String) == VLCMediaTracksInformationTypeAudio }
+        let current = audios.first { (($0[VLCMediaTracksInformationId] as? NSNumber)?.int32Value ?? -999) == player.currentAudioTrackIndex } ?? audios.first
+        var hints: [String] = []
+        if let current {
+            if let d = current[VLCMediaTracksInformationDescription] as? String { hints.append(d) }
+            if let n = current[VLCMediaTracksInformationCodec] as? NSNumber {
+                let v = n.uint32Value
+                let bytes = [UInt8((v >> 24) & 0xff), UInt8((v >> 16) & 0xff), UInt8((v >> 8) & 0xff), UInt8(v & 0xff)]
+                hints.append(String(bytes: bytes, encoding: .ascii) ?? "")
+                let rev = Array(bytes.reversed())
+                hints.append(String(bytes: rev, encoding: .ascii) ?? "")
+            }
+        }
+        // 音轨名兜底（常含编码名）
+        let names = (player.audioTrackNames as? [String]) ?? []
+        let indexes = (player.audioTrackIndexes as? [NSNumber]) ?? []
+        if let i = indexes.firstIndex(where: { $0.int32Value == player.currentAudioTrackIndex }), i < names.count {
+            hints.append(names[i])
+        } else if let first = names.first { hints.append(first) }
+        let h = hints.joined(separator: " ").lowercased()
+        if h.isEmpty { return nil }
+        if h.contains("atmos") { return "DOLBY ATMOS" }
+        if h.contains("truehd") || h.contains("trhd") || h.contains("mlpa") { return "TRUEHD" }
+        if h.contains("eac3") || h.contains("e-ac-3") || h.contains("ec-3") || h.contains("ac3") || h.contains("ac-3") || h.contains("a52") { return "DOLBY AUDIO" }
+        if h.contains("dts") { return "DTS" }
+        if h.contains("aac") || h.contains("mp4a") { return "AAC" }
+        if h.contains("flac") { return "FLAC" }
+        if h.contains("opus") { return "OPUS" }
+        if h.contains("alac") { return "ALAC" }
+        if h.contains("vorb") { return "VORBIS" }
+        if h.contains("mp3") || h.contains("mpga") || h.contains(".mp3") { return "MP3" }
+        if h.contains("pcm") || h.contains("lpcm") { return "PCM" }
+        return nil
+    }
     static func savePlayback(player: VLCMediaPlayer) {
         try? playbackInfo(player: player).write(to: infoURL, atomically: true, encoding: .utf8)
     }
