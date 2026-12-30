@@ -1,5 +1,5 @@
 极速下载（FastDownload）
-版本：1.10.1 build 48
+版本：1.10.2 build 49
 bundle：com.shidongliang.fastdownload
 最低 iOS 17，未签名 IPA，用 Sideloadly / AltStore 自签安装。
 
@@ -21,3 +21,5 @@ bundle：com.shidongliang.fastdownload
 
 1.10.1 新增：播放页右上角文字徽标显示音频格式（AC3/EAC3 显示 DOLBY AUDIO、DTS/AAC/TrueHD/Atmos 等如实显示）和分辨率徽标（1080p/2160p 等），不用官方 logo 图。
 1.10.1 播放功能（复刻 nPlayer PLUS 常用功能，非其代码）：已有左亮度右音量/音轨字幕/倍速/锁屏/PiP；新增双击快进退、长按2倍速、横滑快进退、播放列表/上一集下一集、画面比例适应填充拉伸、AB循环、截图保存分享、媒体信息（分辨率/编码/码率/帧率/音频格式）。
+
+1.10.2 修复：播放页设置菜单打开期间不自动隐藏，点外面或选完才关；控制栏自动隐藏由3秒延长到5秒。
