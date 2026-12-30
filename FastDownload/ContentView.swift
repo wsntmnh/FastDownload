@@ -112,6 +112,22 @@ struct ContentView: View {
     }
 }
 
+struct ResolutionText: View {
+    let url: URL?
+    @State private var text = "--"
+    var body: some View {
+        Text("分辨率 \(text)").font(.caption).foregroundStyle(.blue)
+            .task(id: url?.path ?? "") {
+                for _ in 0..<12 {
+                    text = await VideoResolution.text(for: url)
+                    if text != "--" { break }
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    if Task.isCancelled { break }
+                }
+            }
+    }
+}
+
 struct DownloadRow: View {
     @EnvironmentObject var manager: DownloadManager
     @ObservedObject var item: DownloadItem
@@ -132,6 +148,7 @@ struct DownloadRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            if let vurl = videoURL { ResolutionText(url: vurl) }
             if item.state == .downloading || item.state == .paused || item.state == .waiting {
                 ProgressView(value: item.progress)
                 HStack {
@@ -205,6 +222,14 @@ struct DownloadRow: View {
         .sheet(isPresented: $showDetail) { TaskDetailView(item: item) }
     }
 
+    private var videoURL: URL? {
+        let exts = ["mkv","mp4","mov","avi","ts","m4v","webm","flv","wmv","mpg","mpeg","3gp","m2ts"]
+        if exts.contains(item.finalURL.pathExtension.lowercased()), FileManager.default.fileExists(atPath: item.finalURL.path) { return item.finalURL }
+        let torrentDir = DownloadStore.documents.appendingPathComponent(".torrent-\(item.id.uuidString)")
+        return (FileManager.default.enumerator(at: torrentDir, includingPropertiesForKeys: [.fileSizeKey])?.allObjects as? [URL])?
+            .filter { exts.contains($0.pathExtension.lowercased()) }
+            .max { ((try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) < ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+    }
     private var iconName: String {
         switch item.state {
         case .finished: return "checkmark.circle.fill"
@@ -317,7 +342,7 @@ struct SettingsView: View {
                     Button("清除检测记录", role: .destructive) { PlayDiag.clearReport() }
                 } header: { Text("播放检测") } footer: { Text("播放闪退后重新打开软件，到这里看上次闪退原因，复制发给开发者。") }
                 Section {
-                    LabeledContent("版本", value: "1.9.9")
+                    LabeledContent("版本", value: "1.10.0")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -739,6 +764,16 @@ struct TaskDetailView: View {
     private func isVideo(_ file: DownloadManager.FileDetail) -> Bool {
         Self.videoExts.contains((file.name as NSString).pathExtension.lowercased())
     }
+    private func resolveFileURL(_ file: DownloadManager.FileDetail) -> URL? {
+        let fm = FileManager.default
+        var candidates: [URL] = []
+        if file.path.hasPrefix("/") { candidates.append(URL(fileURLWithPath: file.path)) }
+        let torrentDir = DownloadStore.documents.appendingPathComponent(".torrent-\(item.id.uuidString)")
+        candidates.append(torrentDir.appendingPathComponent(file.path))
+        candidates.append(item.finalURL)
+        if let found = candidates.first(where: { fm.fileExists(atPath: $0.path) }) { return found }
+        return (fm.enumerator(at: torrentDir, includingPropertiesForKeys: nil)?.allObjects as? [URL])?.first { $0.lastPathComponent == file.name }
+    }
     private func resolvePlayURL(_ file: DownloadManager.FileDetail) -> URL? {
         let fm = FileManager.default
         var candidates: [URL] = []
@@ -785,6 +820,7 @@ struct TaskDetailView: View {
                                 Text(file.name).font(.subheadline).lineLimit(3)
                                 if isVideo(file) {
                                     Spacer()
+                                    ResolutionText(url: resolveFileURL(file))
                                     Image(systemName: "play.circle.fill").foregroundStyle(.blue)
                                 }
                             }
