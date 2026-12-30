@@ -399,6 +399,13 @@ struct VLCPlayerView: View {
         let vol = MPVolumeView()
         if let slider = vol.subviews.first(where: { $0 is UISlider }) as? UISlider { slider.value = v }
     }
+    func settingsRow(_ title: String, action: @escaping () -> Void) -> some View {
+        Button { showSettings = false; showSpeed = false; showControls = true; lastTap = Date(); action() } label: {
+            Text(title).foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 18).padding(.vertical, 13).contentShape(Rectangle())
+        }
+    }
     func badge(_ text: String) -> some View {
         Text(text).font(.caption.bold()).foregroundStyle(.white)
             .padding(.horizontal, 8).padding(.vertical, 4)
@@ -452,6 +459,8 @@ struct VLCPlayerView: View {
     @State private var showSubs = false
     @State private var showSubFile = false
     @State private var showControls = true
+    @State private var showSettings = false
+    @State private var showSpeed = false
     @Environment(\.dismiss) private var dismiss
     @State private var tick = 0
     @State private var lastTap = Date()
@@ -507,7 +516,9 @@ struct VLCPlayerView: View {
                         else { player?.jumpForward(10); hint("快进10秒") }
                     }
                     .onTapGesture {
-                        if locked { showLock.toggle() } else { showControls.toggle() }
+                        if locked { showLock.toggle() }
+                        else if showSettings { showSettings = false; showSpeed = false; showControls = true }
+                        else { showControls.toggle() }
                         lastTap = Date()
                     }
             }
@@ -520,26 +531,8 @@ struct VLCPlayerView: View {
                 if showControls {
                 HStack { Spacer()
                     Button { startPiP() } label: { Image(systemName: "pip.enter").font(.title).foregroundStyle(.white) }
-                    Button { locked.toggle(); if locked { showControls = false } } label: { Image(systemName: locked ? "lock.fill" : "lock.open.fill").font(.title).foregroundStyle(.white) }
-                    Menu {
-                        Button("音轨") { showAudio = true }
-                        Button("字幕") { showSubs = true }
-                        Button("添加字幕") { showSubFile = true }
-                        Button("在线字幕") { subQuery = currentURL.deletingPathExtension().lastPathComponent; showSubSearch = true }
-                        
-                        Button("播放列表") { showPlaylist = true }
-                        Button("上一集") { stepItem(-1) }
-                        Button("下一集") { stepItem(1) }
-                        Button("画面比例：\(aspectLabel)") { aspectMode = (aspectMode + 1) % 3; hint(aspectLabel) }
-                        Button(abA == nil ? "AB循环：设A点" : (abB == nil ? "AB循环：设B点" : "AB循环：关闭")) {
-                            if abA == nil { abA = position; hint("A点已设") }
-                            else if abB == nil { abB = position; hint("AB循环中") }
-                            else { abA = nil; abB = nil; hint("AB循环关闭") }
-                        }
-                        Button("截图") { takeScreenshot() }
-                        Button("媒体信息") { showInfo = true }
-                        Menu("倍速") { ForEach([0.5,0.75,1.0,1.25,1.5,2.0], id: \.self) { r in Button("\(r)x") { player?.rate = Float(r) } } }
-                    } label: { Image(systemName: "gearshape.fill").font(.title).foregroundStyle(.white) }
+                    Button { locked.toggle(); if locked { showControls = false; showSettings = false } } label: { Image(systemName: locked ? "lock.fill" : "lock.open.fill").font(.title).foregroundStyle(.white) }
+                    Button { showSettings.toggle(); showSpeed = false; showControls = true; lastTap = Date() } label: { Image(systemName: "gearshape.fill").font(.title).foregroundStyle(.white) }
                     Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white) } }
                     .padding(.top, 50).padding(.horizontal)
                 HStack(spacing: 6) {
@@ -547,6 +540,42 @@ struct VLCPlayerView: View {
                     if let r = PlayDiag.resolutionBadge(player: player) { badge(r) }
                     if let a = PlayDiag.audioBadge(player: player) { badge(a) }
                 }.padding(.horizontal).padding(.top, 6)
+                }
+                if showControls && showSettings {
+                    HStack {
+                        Spacer()
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 0) {
+                                settingsRow("音轨") { showAudio = true }
+                                settingsRow("字幕") { showSubs = true }
+                                settingsRow("添加字幕") { showSubFile = true }
+                                settingsRow("在线字幕") { subQuery = currentURL.deletingPathExtension().lastPathComponent; showSubSearch = true }
+                                settingsRow("播放列表") { showPlaylist = true }
+                                settingsRow("上一集") { stepItem(-1) }
+                                settingsRow("下一集") { stepItem(1) }
+                                settingsRow("画面比例：\(aspectLabel)") { aspectMode = (aspectMode + 1) % 3; hint(aspectLabel) }
+                                settingsRow(abA == nil ? "AB循环：设A点" : (abB == nil ? "AB循环：设B点" : "AB循环：关闭")) {
+                                    if abA == nil { abA = position; hint("A点已设") }
+                                    else if abB == nil { abB = position; hint("AB循环中") }
+                                    else { abA = nil; abB = nil; hint("AB循环关闭") }
+                                }
+                                settingsRow("截图") { takeScreenshot() }
+                                settingsRow("媒体信息") { showInfo = true }
+                                Button { showSpeed.toggle(); lastTap = Date() } label: {
+                                    HStack { Text("倍速").foregroundStyle(.white); Spacer(); Image(systemName: showSpeed ? "chevron.down" : "chevron.right").foregroundStyle(.white.opacity(0.7)) }
+                                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 13).contentShape(Rectangle())
+                                }
+                                if showSpeed {
+                                    ForEach([0.5,0.75,1.0,1.25,1.5,2.0], id: \.self) { r in
+                                        settingsRow("    \(r)x") { player?.rate = Float(r); hint("\(r)x") }
+                                    }
+                                }
+                            }
+                        }
+                        .frame(width: 260)
+                        .frame(maxHeight: 520)
+                        .background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 20))
+                    }.padding(.horizontal)
                 }
                 Spacer()
                 if showControls {
@@ -578,7 +607,7 @@ struct VLCPlayerView: View {
             }
         }.background(.black).ignoresSafeArea().preferredColorScheme(.dark)
         .onChange(of: scenePhase) { _, phase in if phase == .background && playing { pip.start(player: player) } }
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in tick += 1; if let pl = player { position = Double(pl.position); if tick % 5 == 0 { UserDefaults.standard.set(Double(pl.position), forKey: "pos_" + currentURL.lastPathComponent) } }; if let a = abA, let b = abB, b > a, position >= b { player?.position = Float(a); position = a }; if Date().timeIntervalSince(lastTap) > 3 { showControls = false } }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in tick += 1; if let pl = player { position = Double(pl.position); if tick % 5 == 0 { UserDefaults.standard.set(Double(pl.position), forKey: "pos_" + currentURL.lastPathComponent) } }; if let a = abA, let b = abB, b > a, position >= b { player?.position = Float(a); position = a }; if showSettings || showAudio || showSubs || showSubFile || showOnline || showSubSearch || showPlaylist || showInfo || screenshotURL != nil { showControls = true; lastTap = Date() } else if Date().timeIntervalSince(lastTap) > 5 { showControls = false } }
         .sheet(isPresented: $showPlaylist) {
             NavigationStack {
                 List(playlist, id: \.path) { u in
