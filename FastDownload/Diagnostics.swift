@@ -103,6 +103,46 @@ enum PlayDiag {
         if h.contains("pcm") || h.contains("lpcm") { return "PCM" }
         return nil
     }
+
+    static func fourCC(_ n: NSNumber?) -> String {
+        guard let n else { return "--" }
+        let v = n.uint32Value
+        let bytes = [UInt8((v >> 24) & 0xff), UInt8((v >> 16) & 0xff), UInt8((v >> 8) & 0xff), UInt8(v & 0xff)]
+        let t = (String(bytes: bytes, encoding: .ascii) ?? "").trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? "--" : t
+    }
+    static func mediaInfo(player: VLCMediaPlayer?, url: URL) -> String {
+        var lines = ["文件 \(url.lastPathComponent)"]
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber
+        if let size { lines.append("大小 \(ByteCountFormatter.string(fromByteCount: size.int64Value, countStyle: .file))") }
+        if let player {
+            let sz = player.videoSize
+            lines.append("分辨率 \(sz.width > 0 ? "\(Int(sz.width))×\(Int(sz.height))" : "--")（\(resolutionBadge(player: player) ?? "--")）")
+            lines.append("音频格式 \(audioBadge(player: player) ?? "--")")
+            lines.append("时长 \((player.media?.length.intValue ?? 0) / 1000) 秒 倍速 \(player.rate)x")
+            let tracks = (player.media?.tracksInformation as? [[String: Any]]) ?? []
+            for t in tracks {
+                let type = (t[VLCMediaTracksInformationType] as? String) ?? "?"
+                let codec = fourCC(t[VLCMediaTracksInformationCodec] as? NSNumber)
+                let br = (t[VLCMediaTracksInformationBitrate] as? NSNumber)?.intValue ?? 0
+                var extra = ""
+                if type == VLCMediaTracksInformationTypeVideo {
+                    let w = (t[VLCMediaTracksInformationVideoWidth] as? NSNumber)?.intValue ?? 0
+                    let h = (t[VLCMediaTracksInformationVideoHeight] as? NSNumber)?.intValue ?? 0
+                    let fr = (t[VLCMediaTracksInformationFrameRate] as? NSNumber)?.doubleValue ?? 0
+                    let den = (t[VLCMediaTracksInformationFrameRateDenominator] as? NSNumber)?.doubleValue ?? 1
+                    extra = " \(w)×\(h) \(den > 0 && fr > 0 ? String(format: "%.2f", fr / den) : "--")fps"
+                } else if type == VLCMediaTracksInformationTypeAudio {
+                    let ch = (t[VLCMediaTracksInformationAudioChannelsNumber] as? NSNumber)?.intValue ?? 0
+                    let rate = (t[VLCMediaTracksInformationAudioRate] as? NSNumber)?.intValue ?? 0
+                    extra = " \(ch)声道 \(rate)Hz"
+                }
+                lines.append("\(type)轨 编码 \(codec)\(extra) 码率 \(br > 0 ? "\(br / 1000)kbps" : "--")")
+            }
+            if tracks.isEmpty { lines.append("轨道信息加载中，稍后再看") }
+        }
+        return lines.joined(separator: "\n")
+    }
     static func savePlayback(player: VLCMediaPlayer) {
         try? playbackInfo(player: player).write(to: infoURL, atomically: true, encoding: .utf8)
     }
