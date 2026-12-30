@@ -12,6 +12,8 @@
 #include <libtorrent/write_resume_data.hpp>
 #include <libtorrent/error_code.hpp>
 #include <libtorrent/hex.hpp>
+#include <libtorrent/torrent_info.hpp>
+#include <libtorrent/file_storage.hpp>
 
 #include <fstream>
 #include <map>
@@ -232,6 +234,28 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
         @"hasMetadata": @(st.has_metadata),
         @"error": st.errc ? toNS(st.errc.message()) : @"",
     };
+}
+
+- (NSArray<NSDictionary<NSString *, id> *> *)filesForHash:(NSString *)hash {
+    std::lock_guard<std::mutex> lock(_mutex);
+    auto it = _handles.find(toStd(hash));
+    if (it == _handles.end() || !it->second.is_valid()) return @[];
+    auto ti = it->second.torrent_file();
+    if (!ti) return @[];
+    lt::file_storage const &fs = ti->files();
+    std::vector<std::int64_t> progress;
+    it->second.file_progress(progress, lt::torrent_handle::piece_granularity);
+    NSMutableArray *result = [NSMutableArray array];
+    for (lt::file_index_t i(0); i < fs.end_file(); ++i) {
+        int idx = static_cast<int>(i);
+        std::int64_t done = idx < (int)progress.size() ? progress[idx] : 0;
+        std::int64_t size = fs.file_size(i);
+        if (done > size) done = size;
+        [result addObject:@{@"name": toNS(fs.file_name(i).to_string()),
+                            @"path": toNS(fs.file_path(i)),
+                            @"size": @(size), @"done": @(done)}];
+    }
+    return result;
 }
 
 - (void)pauseHash:(NSString *)hash {
