@@ -156,6 +156,42 @@ final class DownloadManager: NSObject, ObservableObject {
 
     // MARK: - 控制
 
+    struct FileDetail: Identifiable {
+        var id: String { path }
+        var name: String; var path: String; var size: Int64; var done: Int64
+        var progress: Double { size > 0 ? min(1, Double(done) / Double(size)) : 0 }
+    }
+
+    /// 任务内每个文件进度：磁力查 libtorrent，单文件任务返回自身
+    func fileDetails(_ item: DownloadItem) -> [FileDetail] {
+        if item.urlString.lowercased().hasPrefix("magnet:") {
+            let hash = item.torrentHash ?? MagnetInfo.parse(item.urlString)?.hash.lowercased()
+            if let hash {
+                let files = TorrentBridge.shared().files(forHash: hash)
+                if !files.isEmpty {
+                    return files.map {
+                        FileDetail(name: $0["name"] as? String ?? "",
+                                   path: $0["path"] as? String ?? "",
+                                   size: ($0["size"] as? NSNumber)?.int64Value ?? 0,
+                                   done: ($0["done"] as? NSNumber)?.int64Value ?? 0)
+                    }
+                }
+            }
+            // 元数据未到/任务未启动：扫任务目录已有文件
+            let dir = DownloadStore.documents.appendingPathComponent(".torrent-\(item.id.uuidString)")
+            let urls = (FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey])?.allObjects as? [URL]) ?? []
+            let found = urls.filter { ((try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory != true) }
+                .map { url -> FileDetail in
+                    let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+                    return FileDetail(name: url.lastPathComponent, path: url.path, size: size, done: size)
+                }
+            if !found.isEmpty { return found }
+        }
+        let done = item.state == .finished ? max(item.totalBytes, item.downloadedBytes) : item.downloadedBytes
+        return [FileDetail(name: item.fileName, path: item.fileName,
+                           size: max(item.totalBytes, done), done: done)]
+    }
+
     func pause(_ item: DownloadItem) {
         if let task = torrentTasks.removeValue(forKey: item.id) { task.stop() }
         if let session = chunkSessions[item.id] {
@@ -337,6 +373,9 @@ final class DownloadManager: NSObject, ObservableObject {
         lastSample[item.id] = (Date(), item.downloadedBytes)
         let task = TorrentTask(itemID: item.id, magnet: item.urlString)
         torrentTasks[item.id] = task
+        task.onHash = { [weak self, weak item] hash in
+            DispatchQueue.main.async { item?.torrentHash = hash; self?.persist() }
+        }
         task.onProgress = { [weak item] downloaded, total, peers, message in
             DispatchQueue.main.async {
                 guard let item, item.state == .downloading else { return }
