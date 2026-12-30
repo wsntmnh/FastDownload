@@ -112,11 +112,12 @@ enum TorrentUtil {
 final class TorrentTask {
     let itemID: UUID
     let magnet: String
-    private var hash: String?
+    private(set) var hash: String?
     private var timer: Timer?
     private var metadataSent = false
     private var finished = false
 
+    var onHash: ((_ hash: String) -> Void)?
     var onProgress: ((_ downloaded: Int64, _ total: Int64, _ peers: Int, _ message: String) -> Void)?
     var onMetadata: ((_ name: String, _ total: Int64) -> Void)?
     var onFinish: ((_ name: String) -> Void)?
@@ -157,6 +158,7 @@ final class TorrentTask {
         var error: NSString?
         hash = TorrentBridge.shared().addMagnet(full, savePath: saveDir.path,
                                                 resumePath: resumePath, error: &error)
+        if let hash { onHash?(hash) }
         guard hash != nil else {
             onFail?(error as String? ?? "磁力链接解析失败")
             return
