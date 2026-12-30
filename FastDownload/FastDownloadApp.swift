@@ -17,6 +17,9 @@ struct FastDownloadApp: App {
 final class AppDelegate: NSObject, UIApplicationDelegate {
     var backgroundCompletionHandler: (() -> Void)?
 
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        PlayDiag.install(); return true
+    }
     func application(_ application: UIApplication,
                      handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
