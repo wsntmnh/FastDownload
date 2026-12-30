@@ -312,7 +312,12 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.9.8")
+                    Text(PlayDiag.lastReport).font(.footnote).textSelection(.enabled)
+                    Button("复制检测结果") { UIPasteboard.general.string = PlayDiag.lastReport }
+                    Button("清除检测记录", role: .destructive) { PlayDiag.clearReport() }
+                } header: { Text("播放检测") } footer: { Text("播放闪退后重新打开软件，到这里看上次闪退原因，复制发给开发者。") }
+                Section {
+                    LabeledContent("版本", value: "1.9.9")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -496,7 +501,7 @@ struct VLCView: UIViewRepresentable {
         media.addOptions(["network-caching": 3000])
         player.media = media
         player.play()
-        DispatchQueue.main.async { pip.setup(host: view, player: player) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { pip.setup(host: view, player: player) }
         context.coordinator.player = player
         DispatchQueue.main.async { self.player = player; let saved = UserDefaults.standard.double(forKey: "pos_" + url.lastPathComponent); if saved > 0.01 && saved < 0.99 { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { player.position = Float(saved) } } }
         context.coordinator.status = $status
@@ -504,6 +509,10 @@ struct VLCView: UIViewRepresentable {
         return view
     }
     func updateUIView(_ uiView: UIView, context: Context) {}
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        coordinator.player?.stop(); coordinator.player?.drawable = nil; coordinator.player = nil
+        PlayDiag.clearBreadcrumb()
+    }
     func makeCoordinator() -> Coordinator { Coordinator() }
     class Coordinator: NSObject, VLCMediaPlayerDelegate {
         var player: VLCMediaPlayer?
@@ -719,6 +728,9 @@ struct TaskDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var files: [DownloadManager.FileDetail] = []
     @State private var playURL: URL?
+    @State private var diagText = ""
+    @State private var showDiag = false
+    @State private var pendingPlay: URL?
     private static let videoExts: Set<String> = ["mp4","mkv","mov","avi","ts","m4v","webm","flv","wmv","mpg","mpeg","3gp","m2ts"]
     private func isVideo(_ file: DownloadManager.FileDetail) -> Bool {
         Self.videoExts.contains((file.name as NSString).pathExtension.lowercased())
@@ -736,7 +748,7 @@ struct TaskDetailView: View {
         }
         guard let src = found else { return nil }
         // 硬链接到带正确后缀的临时名，边下边看也能播（同现有边下边看做法）
-        let link = fm.temporaryDirectory.appendingPathComponent(file.name)
+        let link = fm.temporaryDirectory.appendingPathComponent("play-\(UUID().uuidString).\((file.name as NSString).pathExtension)")
         try? fm.removeItem(at: link)
         if (try? fm.linkItem(at: src, to: link)) != nil { return link }
         return src
@@ -783,7 +795,13 @@ struct TaskDetailView: View {
                         }.padding(.vertical, 3)
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            if isVideo(file) { playURL = resolvePlayURL(file) }
+                            guard isVideo(file), playURL == nil else { return }
+                            guard let url = resolvePlayURL(file) else {
+                                diagText = "找不到文件：\(file.name)"; showDiag = true; return
+                            }
+                            let check = PlayDiag.preflight(url, expectedSize: file.size, taskFinished: item.state == .finished)
+                            PlayDiag.breadcrumb("详情点播自检 \(check.ok ? "通过" : "警告")", file: file.name, size: file.size)
+                            if check.ok { playURL = url } else { pendingPlay = url; diagText = check.text; showDiag = true }
                         }
                     }
                 }
@@ -793,8 +811,12 @@ struct TaskDetailView: View {
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("关闭") { dismiss() } } }
             .onAppear { files = manager.fileDetails(item) }
             .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
-                files = manager.fileDetails(item)
+                if playURL == nil { files = manager.fileDetails(item) }
             }
+            .alert("播放检测", isPresented: $showDiag) {
+                Button("复制") { UIPasteboard.general.string = diagText }
+                Button("知道了", role: .cancel) { pendingPlay = nil }
+            } message: { Text(diagText) }
             .fullScreenCover(item: $playURL) { url in VLCPlayerView(url: url) }
         }
     }
