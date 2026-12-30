@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import MobileVLCKit
 
 // 播放检测：崩溃面包屑 + 异常/信号记录 + 播放前自检
 enum PlayDiag {
@@ -39,7 +40,18 @@ enum PlayDiag {
         if let b = try? String(contentsOf: crumbURL, encoding: .utf8), !b.isEmpty {
             parts.append("上次播放未正常结束（可能闪退）：\n" + b)
         }
+        if let i = try? String(contentsOf: infoURL, encoding: .utf8), !i.isEmpty { parts.append("最近播放：\n" + i) }
         return parts.isEmpty ? "暂无闪退记录" : parts.joined(separator: "\n\n")
+    }
+    static var bufferCount = 0
+    static var infoURL: URL { dir.appendingPathComponent(".playback-info.txt") }
+    static func playbackInfo(player: VLCMediaPlayer?) -> String {
+        guard let player else { return "解码 硬解VideoToolBox优先 缓存10秒" }
+        let sz = player.videoSize
+        return "解码 硬解优先 分辨率 \(Int(sz.width))x\(Int(sz.height)) 倍速 \(player.rate)x 缓冲卡顿 \(bufferCount)次 状态 \(player.state.rawValue)"
+    }
+    static func savePlayback(player: VLCMediaPlayer) {
+        try? playbackInfo(player: player).write(to: infoURL, atomically: true, encoding: .utf8)
     }
     static func clearReport() {
         try? FileManager.default.removeItem(at: crashURL); clearBreadcrumb()
