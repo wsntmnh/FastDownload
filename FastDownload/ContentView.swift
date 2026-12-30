@@ -312,7 +312,7 @@ struct SettingsView: View {
                     Text("磁力转直链")
                 }
                 Section {
-                    LabeledContent("版本", value: "1.9.7")
+                    LabeledContent("版本", value: "1.9.8")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -718,6 +718,29 @@ struct TaskDetailView: View {
     @ObservedObject var item: DownloadItem
     @Environment(\.dismiss) private var dismiss
     @State private var files: [DownloadManager.FileDetail] = []
+    @State private var playURL: URL?
+    private static let videoExts: Set<String> = ["mp4","mkv","mov","avi","ts","m4v","webm","flv","wmv","mpg","mpeg","3gp","m2ts"]
+    private func isVideo(_ file: DownloadManager.FileDetail) -> Bool {
+        Self.videoExts.contains((file.name as NSString).pathExtension.lowercased())
+    }
+    private func resolvePlayURL(_ file: DownloadManager.FileDetail) -> URL? {
+        let fm = FileManager.default
+        var candidates: [URL] = []
+        if file.path.hasPrefix("/") { candidates.append(URL(fileURLWithPath: file.path)) }
+        let torrentDir = DownloadStore.documents.appendingPathComponent(".torrent-\(item.id.uuidString)")
+        candidates.append(torrentDir.appendingPathComponent(file.path))
+        candidates.append(item.finalURL); candidates.append(item.partURL)
+        var found = candidates.first { fm.fileExists(atPath: $0.path) }
+        if found == nil, let all = fm.enumerator(at: torrentDir, includingPropertiesForKeys: nil)?.allObjects as? [URL] {
+            found = all.first { $0.lastPathComponent == file.name }
+        }
+        guard let src = found else { return nil }
+        // 硬链接到带正确后缀的临时名，边下边看也能播（同现有边下边看做法）
+        let link = fm.temporaryDirectory.appendingPathComponent(file.name)
+        try? fm.removeItem(at: link)
+        if (try? fm.linkItem(at: src, to: link)) != nil { return link }
+        return src
+    }
     var body: some View {
         NavigationStack {
             List {
@@ -742,9 +765,12 @@ struct TaskDetailView: View {
                     }
                     ForEach(files) { file in
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(file.name).font(.subheadline).lineLimit(3)
-                            if file.path != file.name {
-                                Text(file.path).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                            HStack(alignment: .top, spacing: 6) {
+                                Text(file.name).font(.subheadline).lineLimit(3)
+                                if isVideo(file) {
+                                    Spacer()
+                                    Image(systemName: "play.circle.fill").foregroundStyle(.blue)
+                                }
                             }
                             ProgressView(value: file.progress)
                                 .tint(file.progress >= 1 ? .green : .blue)
@@ -755,6 +781,10 @@ struct TaskDetailView: View {
                                     .foregroundStyle(file.progress >= 1 ? .green : .secondary)
                             }.font(.caption).foregroundStyle(.secondary)
                         }.padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if isVideo(file) { playURL = resolvePlayURL(file) }
+                        }
                     }
                 }
             }
@@ -765,6 +795,7 @@ struct TaskDetailView: View {
             .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
                 files = manager.fileDetails(item)
             }
+            .fullScreenCover(item: $playURL) { url in VLCPlayerView(url: url) }
         }
     }
 }
