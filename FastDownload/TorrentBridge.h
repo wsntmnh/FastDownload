@@ -21,6 +21,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// 查询状态：name/total/done/downRate/upRate/peers/seeds/progress/state/finished/error
 - (nullable NSDictionary<NSString *, id> *)statusForHash:(NSString *)hash;
 
+/// 种子内每个文件：name/path/size/done，无元数据返回空数组
+- (NSArray<NSDictionary<NSString *, id> *> *)filesForHash:(NSString *)hash;
 - (void)pauseHash:(NSString *)hash;
 - (void)resumeHash:(NSString *)hash;
 /// 移除任务；deleteFiles=YES 时连同已下载文件一起删
