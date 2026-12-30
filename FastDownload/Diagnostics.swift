@@ -48,7 +48,8 @@ enum PlayDiag {
     static func playbackInfo(player: VLCMediaPlayer?) -> String {
         guard let player else { return "解码 硬解VideoToolBox优先 缓存10秒" }
         let sz = player.videoSize
-        return "解码 硬解优先 分辨率 \(Int(sz.width))x\(Int(sz.height)) 倍速 \(player.rate)x 缓冲卡顿 \(bufferCount)次 状态 \(player.state.rawValue)"
+        let res = sz.width > 0 && sz.height > 0 ? "\(Int(sz.width))×\(Int(sz.height))" : "--"
+        return "解码 硬解优先 分辨率 \(res) 倍速 \(player.rate)x 缓冲卡顿 \(bufferCount)次 状态 \(player.state.rawValue)"
     }
     static func savePlayback(player: VLCMediaPlayer) {
         try? playbackInfo(player: player).write(to: infoURL, atomically: true, encoding: .utf8)
@@ -81,5 +82,105 @@ enum PlayDiag {
         }
         lines.append("可播：自检通过")
         return Check(ok: true, text: lines.joined(separator: "\n"))
+    }
+}
+
+// MARK: - 视频分辨率读取（文件头解析 + AVAsset，读不到返回 nil 显示 --）
+import AVFoundation
+enum VideoResolution {
+    private static var cache: [String: String] = [:]
+    private static let lock = NSLock()
+    static func text(for url: URL?) async -> String {
+        guard let url, FileManager.default.fileExists(atPath: url.path) else { return "--" }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        guard size > 1024 else { return "--" }
+        let key = "\(url.path)|\(size)"
+        lock.lock(); let hit = cache[key]; lock.unlock()
+        if let hit { return hit }
+        var result: String?
+        // AVAsset：mp4/mov/m4v 最准
+        if ["mp4","mov","m4v","3gp"].contains(url.pathExtension.lowercased()) {
+            let asset = AVURLAsset(url: url)
+            if let track = try? await asset.loadTracks(withMediaType: .video).first {
+                let sz = (try? await track.load(.naturalSize)) ?? .zero
+                let tr = (try? await track.load(.preferredTransform)) ?? .identity
+                let applied = sz.applying(tr)
+                let w = Int(abs(applied.width).rounded()), h = Int(abs(applied.height).rounded())
+                if w > 0, h > 0 { result = "\(w)×\(h)" }
+            }
+        }
+        if result == nil { result = parseHeader(url) }
+        let value = result ?? "--"
+        if result != nil { lock.lock(); cache[key] = value; lock.unlock() }
+        return value
+    }
+    private static func read(_ url: URL, offset: UInt64, count: Int) -> Data {
+        guard let fh = FileHandle(forReadingAtPath: url.path) else { return Data() }
+        defer { try? fh.close() }
+        try? fh.seek(toOffset: offset)
+        return (try? fh.read(upToCount: count)) ?? Data()
+    }
+    private static func parseHeader(_ url: URL) -> String? {
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber
+        let total = size?.int64Value ?? 0
+        var chunks = [read(url, offset: 0, count: 8 * 1024 * 1024)]
+        if total > 16 * 1024 * 1024 { chunks.append(read(url, offset: UInt64(total - 8 * 1024 * 1024), count: 8 * 1024 * 1024)) }
+        for data in chunks {
+            if let r = parseMP4(data) ?? parseMKV(data) ?? parseAVI(data) { return r }
+        }
+        return nil
+    }
+    private static func be32(_ d: Data, _ i: Int) -> Int {
+        Int(d[i]) << 24 | Int(d[i+1]) << 16 | Int(d[i+2]) << 8 | Int(d[i+3])
+    }
+    private static func parseMP4(_ d: Data) -> String? {
+        let bytes = [UInt8](d); guard bytes.count > 16 else { return nil }
+        var best: (Int, Int)?
+        for i in 4..<(bytes.count - 8) where bytes[i] == 0x74 && bytes[i+1] == 0x6B && bytes[i+2] == 0x68 && bytes[i+3] == 0x64 { // tkhd
+            let boxSize = be32(d, i - 4)
+            guard boxSize >= 32, boxSize < 10000, i - 4 + boxSize <= bytes.count else { continue }
+            let end = i - 4 + boxSize
+            let w = be32(d, end - 8) >> 16, h = be32(d, end - 4) >> 16
+            if w >= 16, h >= 16, w <= 16384, h <= 16384, best == nil || w * h > best!.0 * best!.1 { best = (w, h) }
+        }
+        return best.map { "\($0.0)×\($0.1)" }
+    }
+    private static func parseMKV(_ d: Data) -> String? {
+        let bytes = [UInt8](d); guard bytes.count > 16 else { return nil }
+        func uintAt(_ i: Int) -> (Int, Int)? { // EBML vint size + uint value
+            guard i < bytes.count else { return nil }
+            let first = bytes[i]; guard first != 0 else { return nil }
+            var len = 1; var mask: UInt8 = 0x80
+            while first & mask == 0 { len += 1; mask >>= 1; if len > 8 { return nil } }
+            guard i + len <= bytes.count else { return nil }
+            var v = Int(first & (mask - 1))
+            for j in 1..<len { v = (v << 8) | Int(bytes[i + j]) }
+            return (v, len)
+        }
+        var widths: [(Int, Int)] = [], heights: [(Int, Int)] = []
+        for i in 0..<(bytes.count - 2) where bytes[i] == 0xB0 || bytes[i] == 0xBA { // PixelWidth / PixelHeight
+            guard let (sz, slen) = uintAt(i + 1), sz >= 1, sz <= 4, i + 1 + slen + sz <= bytes.count else { continue }
+            var v = 0
+            for j in 0..<sz { v = (v << 8) | Int(bytes[i + 1 + slen + j]) }
+            guard v >= 16, v <= 16384 else { continue }
+            if bytes[i] == 0xB0 { widths.append((i, v)) } else { heights.append((i, v)) }
+        }
+        for (wi, w) in widths {
+            if let h = heights.first(where: { abs($0.0 - wi) < 64 })?.1 {
+                let ratio = Double(w) / Double(h)
+                if ratio > 0.2, ratio < 5 { return "\(w)×\(h)" }
+            }
+        }
+        return nil
+    }
+    private static func parseAVI(_ d: Data) -> String? {
+        let bytes = [UInt8](d); guard bytes.count > 64 else { return nil }
+        for i in 0..<(bytes.count - 48) where bytes[i] == 0x61 && bytes[i+1] == 0x76 && bytes[i+2] == 0x69 && bytes[i+3] == 0x68 { // avih
+            func le32(_ o: Int) -> Int { Int(bytes[o]) | Int(bytes[o+1]) << 8 | Int(bytes[o+2]) << 16 | Int(bytes[o+3]) << 24 }
+            let w = le32(i + 40), h = le32(i + 44)
+            if w >= 16, h >= 16, w <= 16384, h <= 16384 { return "\(w)×\(h)" }
+        }
+        return nil
     }
 }
