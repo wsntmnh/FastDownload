@@ -418,6 +418,7 @@ struct VLCPlayerView: View {
                 }
                 Spacer()
                 if showControls {
+                Text(PlayDiag.playbackInfo(player: player)).font(.caption2).foregroundStyle(.white.opacity(0.8))
                 HStack {
                         Text(timeText(player?.time.intValue ?? 0)).foregroundStyle(.white).font(.caption)
                         GeometryReader { geo in
@@ -443,7 +444,7 @@ struct VLCPlayerView: View {
             }.onTapGesture { showControls.toggle(); lastTap = Date() }
         }.background(.black).ignoresSafeArea().preferredColorScheme(.dark)
         .onChange(of: scenePhase) { _, phase in if phase == .background && playing { pip.start(player: player) } }
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in tick += 1; if let pl = player { position = Double(pl.position); UserDefaults.standard.set(Double(pl.position), forKey: "pos_" + url.lastPathComponent) }; if Date().timeIntervalSince(lastTap) > 3 { showControls = false } }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in tick += 1; if let pl = player { position = Double(pl.position); if tick % 5 == 0 { UserDefaults.standard.set(Double(pl.position), forKey: "pos_" + url.lastPathComponent) } }; if Date().timeIntervalSince(lastTap) > 3 { showControls = false } }
         .confirmationDialog("音轨", isPresented: $showAudio) {
             Button("关闭音频") { player?.currentAudioTrackIndex = -1 }
             ForEach(Array(((player?.audioTrackNames as? [String]) ?? []).enumerated()), id: \.offset) { i, name in
@@ -498,7 +499,7 @@ struct VLCView: UIViewRepresentable {
         player.delegate = context.coordinator
         player.drawable = view
         let media = VLCMedia(url: url)
-        media.addOptions(["network-caching": 3000])
+        media.addOptions(["network-caching": 10000, "file-caching": 10000, "avcodec-hw": "videotoolbox", "codec": "videotoolbox,avcodec", "deinterlace": 0, "postproc-q": 0, "clock-jitter": 0, "drop-late-frames": 1, "skip-frames": 1])
         player.media = media
         player.play()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { pip.setup(host: view, player: player) }
@@ -520,6 +521,8 @@ struct VLCView: UIViewRepresentable {
         var position: Binding<Double>?
         func mediaPlayerStateChanged(_ aNotification: Notification) {
             guard let p = player else { return }
+            if p.state == .buffering { PlayDiag.bufferCount += 1 }
+            PlayDiag.savePlayback(player: p)
             let s = "状态 \(p.state.rawValue) 时长 \(p.media?.length.intValue ?? 0)ms 可播 \(p.isSeekable)"
             DispatchQueue.main.async { self.status?.wrappedValue = s; self.position?.wrappedValue = Double(p.position) }
         }
@@ -649,7 +652,7 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
         controller = c
         // 后台 CADisplayLink 会停，改后台定时器持续喂帧
         let t = DispatchSource.makeTimerSource(queue: .main)
-        t.schedule(deadline: .now() + 1, repeating: .milliseconds(100))
+        t.schedule(deadline: .now() + 1, repeating: .milliseconds(200))
         t.setEventHandler { [weak self] in self?.tick() }
         t.resume()
         timer = t
@@ -660,11 +663,12 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
         controller.startPictureInPicture()
     }
     private func tick() {
-        DispatchQueue.main.async { [weak self] in if let host = self?.host { self?.layer.frame = host.bounds } }
+        guard let controller, controller.isPictureInPictureActive else { return }
+        if let host { layer.frame = host.bounds }
         guard !busy, let player, player.isPlaying else { return }
         busy = true
         let size = player.videoSize
-        let w: Int32 = 0
+        let w: Int32 = 640
         let h: Int32 = 0
         _ = size
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("pip-frame.jpg").path
