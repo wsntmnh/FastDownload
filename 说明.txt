@@ -1,5 +1,5 @@
 极速下载（FastDownload）
-版本：1.9.9 build 46
+版本：1.10.0 build 47
 bundle：com.shidongliang.fastdownload
 最低 iOS 17，未签名 IPA，用 Sideloadly / AltStore 自签安装。
 
@@ -16,3 +16,5 @@ bundle：com.shidongliang.fastdownload
 
 1.9.9 新增：修详情点视频播放闪退（未下完稀疏文件自检拦截、播放时停详情刷新、临时链接唯一名、退出播放停VLC、PiP延迟初始化）；增加播放检测（播放前自检、崩溃/闪退记录，设置-播放检测可看可复制）。
 播放优化：PiP截图定时器原来播放时每100ms在主线程截2160p图（未开PiP也截）是卡顿主因，改为仅PiP激活时200ms截640宽；VLC硬解VideoToolBox优先、缓存3秒改10秒、关去隔行/后处理、丢晚帧；检测显示分辨率/倍速/缓冲卡顿次数。
+
+1.10.0 新增：显示视频分辨率（文件详情每个视频旁、任务列表、播放页控制栏），如 3840×2160，读不到显示 --。
