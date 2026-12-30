@@ -64,6 +64,7 @@ final class DownloadItem: ObservableObject, Identifiable, Codable {
     var supportsRange: Bool = false
     var resumeData: Data?
     var userAgent: String?
+    var torrentHash: String?
     var createdAt: Date
 
     init(urlString: String, fileName: String, state: DownloadState = .waiting) {
@@ -94,7 +95,7 @@ final class DownloadItem: ObservableObject, Identifiable, Codable {
 
     enum CodingKeys: String, CodingKey {
         case id, urlString, fileName, state, totalBytes, downloadedBytes, message
-        case segments, supportsRange, resumeData, createdAt, userAgent
+        case segments, supportsRange, resumeData, createdAt, userAgent, torrentHash
     }
 
     required init(from decoder: Decoder) throws {
@@ -110,6 +111,7 @@ final class DownloadItem: ObservableObject, Identifiable, Codable {
         supportsRange = try c.decodeIfPresent(Bool.self, forKey: .supportsRange) ?? false
         resumeData = try c.decodeIfPresent(Data.self, forKey: .resumeData)
         userAgent = try c.decodeIfPresent(String.self, forKey: .userAgent)
+        torrentHash = try c.decodeIfPresent(String.self, forKey: .torrentHash)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         if state == .downloading || state == .probing { state = .paused }
         if state == .waiting { state = .paused }
@@ -128,6 +130,8 @@ final class DownloadItem: ObservableObject, Identifiable, Codable {
         try c.encode(supportsRange, forKey: .supportsRange)
         try c.encodeIfPresent(resumeData, forKey: .resumeData)
         try c.encode(createdAt, forKey: .createdAt)
+        try c.encodeIfPresent(torrentHash, forKey: .torrentHash)
+        try c.encodeIfPresent(userAgent, forKey: .userAgent)
     }
 }
 
