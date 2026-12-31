@@ -470,7 +470,7 @@ struct VLCPlayerView: View {
         do { try bytes.write(to: dest, options: .atomic) } catch { subAlert = "保存字幕失败：\(error.localizedDescription)"; return }
         let before = (player.videoSubTitlesNames as? [String])?.count ?? 0
         let ok = player.addPlaybackSlave(dest, type: .subtitle, enforce: true)
-        guard ok else { subAlert = "字幕添加失败：播放器拒绝了该文件（\(url.lastPathComponent)），可能格式损坏。"; return }
+        guard ok != 0 else { subAlert = "字幕添加失败：播放器拒绝了该文件（\(url.lastPathComponent)），可能格式损坏。"; return }
         hint("字幕已添加")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             let after = (player.videoSubTitlesNames as? [String])?.count ?? 0
