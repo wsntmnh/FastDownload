@@ -393,12 +393,34 @@ struct VLCPlayerView: View {
         }.resume()
     }
     func currentVolume() -> Float {
-        let vol = MPVolumeView()
-        return (vol.subviews.first(where: { $0 is UISlider }) as? UISlider)?.value ?? 0.5
+        // 读系统输出音量；原代码每次新建未挂入界面的 MPVolumeView 读滑杆，读到的是默认值
+        AVAudioSession.sharedInstance().outputVolume
     }
     func setVolume(_ v: Float) {
-        let vol = MPVolumeView()
-        if let slider = vol.subviews.first(where: { $0 is UISlider }) as? UISlider { slider.value = v }
+        // 必须用常驻在界面层级里的 MPVolumeView 滑杆设置系统音量，
+        // 临时新建的 MPVolumeView 不在层级里，设置滑杆值不生效（右边上下滑没反应根因）
+        volumeBridge.setVolume(v)
+    }
+    // 左右半屏上下滑：左亮度、右音量。主手势层和设置面板共用，
+    // 设置面板用 simultaneousGesture 挂同一处理，不被面板滚动拦截。
+    func handleSideDrag(_ v: DragGesture.Value, width: CGFloat) {
+        guard !locked else { return }
+        if abs(v.translation.width) > abs(v.translation.height) * 1.5 {
+            hint(v.translation.width > 0 ? "快进" : "快退"); return
+        }
+        if dragBase == nil {
+            dragLeft = v.startLocation.x < width / 2
+            dragBase = (dragLeft ?? true) ? Double(UIScreen.main.brightness) : Double(currentVolume())
+        }
+        let delta = -v.translation.height / 300
+        let target = min(max((dragBase ?? 0.5) + delta, 0), 1)
+        if dragLeft ?? true {
+            UIScreen.main.brightness = target
+            hint("亮度 \(Int(target * 100))%")
+        } else {
+            setVolume(Float(target))
+            hint("音量 \(Int(target * 100))%")
+        }
     }
     func settingsRow(_ title: String, action: @escaping () -> Void) -> some View {
         Button { showSettings = false; showSpeed = false; showControls = true; lastTap = Date(); action() } label: {
@@ -423,6 +445,8 @@ struct VLCPlayerView: View {
     @State private var abB: Double?
     @State private var gestureHint = ""
     @State private var dragBase: Double?
+    @State private var dragLeft: Bool?
+    @State private var volumeBridge = VolumeBridge()
     @State private var screenshotURL: URL?
     init(url: URL) { self.url = url; _currentURL = State(initialValue: url) }
     var playlist: [URL] {
@@ -550,26 +574,16 @@ struct VLCPlayerView: View {
                 .id(currentURL.path)
                 .scaleEffect(x: aspectMode % 3 == 1 ? 1.3 : 1, y: aspectMode % 3 == 1 ? 1.3 : (aspectMode % 3 == 2 ? 1.25 : 1))
                 .clipped().allowsHitTesting(false)
+            // 常驻隐藏音量视图：挂在层级里系统音量滑杆才生效，不拦截触摸
+            VolumeHost(bridge: volumeBridge)
+                .frame(width: 120, height: 30).opacity(0.01).allowsHitTesting(false)
             if locked && showLock { VStack { HStack { Spacer(); Button { locked = false; showControls = true; lastTap = Date() } label: { Image(systemName: "lock.fill").font(.title).foregroundStyle(.white) }.padding(.top, 50).padding(.horizontal) }; Spacer() } }
             GeometryReader { geo in
                 Color.clear.contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 20).onChanged { v in
-                        guard !locked else { return }
-                        if abs(v.translation.width) > abs(v.translation.height) * 1.5 {
-                            hint(v.translation.width > 0 ? "快进" : "快退"); return
-                        }
-                        let left = v.startLocation.x < geo.size.width / 2
-                        if dragBase == nil { dragBase = left ? Double(UIScreen.main.brightness) : Double(currentVolume()) }
-                        let delta = -v.translation.height / 300
-                        if left {
-                            UIScreen.main.brightness = min(max((dragBase ?? 0.5) + delta, 0), 1)
-                            hint("亮度 \(Int(UIScreen.main.brightness * 100))%")
-                        } else {
-                            setVolume(Float(min(max((dragBase ?? 0.5) + delta, 0), 1)))
-                            hint("音量 \(Int(currentVolume() * 100))%")
-                        }
+                    .gesture(DragGesture(minimumDistance: 12).onChanged { v in
+                        handleSideDrag(v, width: geo.size.width)
                     }.onEnded { v in
-                        dragBase = nil
+                        dragBase = nil; dragLeft = nil
                         guard !locked else { return }
                         if abs(v.translation.width) > abs(v.translation.height) * 1.5, abs(v.translation.width) > 40 {
                             let sec = Int32(v.translation.width / 10)
@@ -646,6 +660,9 @@ struct VLCPlayerView: View {
                         }
                         .frame(width: 260)
                         .frame(maxHeight: 520)
+                        .simultaneousGesture(DragGesture(minimumDistance: 24).onChanged { v in
+                            handleSideDrag(v, width: UIScreen.main.bounds.width)
+                        }.onEnded { _ in dragBase = nil; dragLeft = nil })
                         .background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 20))
                     }.padding(.horizontal)
                 }
@@ -1142,4 +1159,25 @@ final class SubtitlePickerDelegate: NSObject, UIDocumentPickerDelegate {
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         controller.dismiss(animated: true) { self.onPick(nil) }
     }
+}
+
+// 系统音量桥：持有常驻 MPVolumeView，设置其滑杆即调整系统音量。
+final class VolumeBridge: NSObject {
+    weak var volumeView: MPVolumeView?
+    func setVolume(_ v: Float) {
+        guard let volumeView else { return }
+        for sub in volumeView.subviews {
+            if let slider = sub as? UISlider { slider.value = v; return }
+        }
+    }
+}
+struct VolumeHost: UIViewRepresentable {
+    let bridge: VolumeBridge
+    func makeUIView(context: Context) -> MPVolumeView {
+        let vv = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 120, height: 30))
+        vv.showsRouteButton = false
+        bridge.volumeView = vv
+        return vv
+    }
+    func updateUIView(_ uiView: MPVolumeView, context: Context) { bridge.volumeView = uiView }
 }
