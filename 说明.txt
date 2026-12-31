@@ -1,5 +1,5 @@
 极速下载（FastDownload）
-版本：1.10.3 build 50
+版本：1.10.4 build 51
 bundle：com.shidongliang.fastdownload
 最低 iOS 17，未签名 IPA，用 Sideloadly / AltStore 自签安装。
 
@@ -25,3 +25,5 @@ bundle：com.shidongliang.fastdownload
 1.10.2 修复：播放页设置菜单打开期间不自动隐藏，点外面或选完才关；控制栏自动隐藏由3秒延长到5秒。
 
 1.10.3 修复：添加字幕选不了 .srt（选择器显式包含 srt/ass/vtt 等类型，选中复制到本地再加载，GBK 转 UTF-8，成功/失败都有提示）。
+
+1.10.4 修复：字幕还是选不了——根因是未声明字幕文件类型、SwiftUI 选择器用动态类型与 .srt 实际类型不匹配点选无反应。改为 Info.plist 声明 srt/ass/vtt 等字幕类型 + UIKit 文档选择器全文件可选、系统复制进沙盒再加载，选中后显式选中新字幕轨，成功/失败提示等选择器关完再弹。
