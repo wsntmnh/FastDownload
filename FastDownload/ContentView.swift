@@ -905,7 +905,13 @@ struct QuarkWebView: UIViewRepresentable {
 
 
 // MARK: - 画中画桥接：VLC 截图帧 -> AVSampleBufferDisplayLayer -> PiP
-final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate {
+// nPlayer 闭源、无公开实现；libVLC 原生 PiP（VLCPictureInPictureDrawable）
+// 只在 libVLC 4.0，当前 MobileVLCKit 3.7 没有。成熟的非 AVPlayer 播放器
+// （如 extended-vlc-player）同样用截图桥：持续喂帧到
+// AVSampleBufferDisplayLayer，再用 ContentSource(sampleBufferDisplayLayer:)。
+// 旧桥问题：PiP 启动后才开始喂帧（启动时 layer 是空的）、没有
+// controlTimebase、PTS 与时钟脱节（每 200ms 只推进 0.1s），小窗只有声音。
+final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate, AVPictureInPictureControllerDelegate {
     private let layer = AVSampleBufferDisplayLayer()
     private var controller: AVPictureInPictureController?
     private weak var player: VLCMediaPlayer?
@@ -913,24 +919,32 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
     private var timer: DispatchSourceTimer?
     private var frame = 0
     private var busy = false
-    private let queue = DispatchQueue(label: "pip.snapshot")
-    private var timebase: CMTimebase?
+    private var tickCount = 0
 
     func setup(host: UIView, player: VLCMediaPlayer) {
-        guard controller == nil else { self.player = player; return }
         self.host = host; self.player = player
+        guard controller == nil else { return }
         layer.videoGravity = .resizeAspect
         layer.opacity = 1
         layer.frame = host.bounds.width > 0 ? host.bounds : CGRect(x: 0, y: 0, width: 320, height: 180)
-        host.layer.insertSublayer(layer, at: 0)
+        if layer.superlayer == nil { host.layer.insertSublayer(layer, at: 0) }
+        // timebase 与主机时钟同步，PTS 用主机时钟，帧才不会被当过期/未来帧丢弃
+        var tb: CMTimebase?
+        if CMTimebaseCreateWithSourceClock(allocator: nil, sourceClock: CMClockGetHostTimeClock(), timebaseOut: &tb) == noErr, let tb {
+            CMTimebaseSetRate(tb, rate: 1.0)
+            layer.controlTimebase = tb
+        }
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
         let source = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer, playbackDelegate: self)
         let c = AVPictureInPictureController(contentSource: source)
+        c.delegate = self
         c.canStartPictureInPictureAutomaticallyFromInline = true
+        c.requiresLinearPlayback = false
         controller = c
-        // 后台 CADisplayLink 会停，改后台定时器持续喂帧
+        // 持续喂帧（不只 PiP 激活后）：PiP 启动时 layer 已有画面。
+        // 前台每 3 拍喂一帧保活（约 600ms，640 宽不卡），PiP 中每拍喂（200ms）。
         let t = DispatchSource.makeTimerSource(queue: .main)
-        t.schedule(deadline: .now() + 1, repeating: .milliseconds(200))
+        t.schedule(deadline: .now() + 0.5, repeating: .milliseconds(200))
         t.setEventHandler { [weak self] in self?.tick() }
         t.resume()
         timer = t
@@ -938,28 +952,33 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
     func start(player: VLCMediaPlayer?) {
         if let player { self.player = player }
         guard let controller, !controller.isPictureInPictureActive else { return }
-        controller.startPictureInPicture()
+        feedFrame()  // 启动前先喂一帧，避免空 layer 启动成只有声音
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, let controller = self.controller, !controller.isPictureInPictureActive else { return }
+            controller.startPictureInPicture()
+        }
     }
     private func tick() {
-        guard let controller, controller.isPictureInPictureActive else { return }
-        if let host { layer.frame = host.bounds }
+        tickCount += 1
+        if let host, host.bounds.width > 0 { layer.frame = host.bounds }
+        let pipActive = controller?.isPictureInPictureActive ?? false
+        if !pipActive && tickCount % 3 != 0 { return }
+        feedFrame()
+    }
+    private func feedFrame() {
         guard !busy, let player, player.isPlaying else { return }
         busy = true
-        let size = player.videoSize
-        let w: Int32 = 640
-        let h: Int32 = 0
-        _ = size
-        let path = FileManager.default.temporaryDirectory.appendingPathComponent("pip-frame.jpg").path
-        frame += 1; let seconds = Double(frame) / 10.0
-        _ = { [weak self] in
-            player.saveVideoSnapshot(at: path, withWidth: w, andHeight: h)
-            guard let self, let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
-                  let image = UIImage(data: data), let cg = image.cgImage else { self?.busy = false; return }
-            self.enqueue(cgImage: cg, seconds: seconds)
-            self.busy = false
-        }()
+        frame += 1
+        // 双文件交替，避免读到上一帧未写完的文件
+        let path = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pip-frame-\(frame % 2).jpg").path
+        player.saveVideoSnapshot(at: path, withWidth: 640, andHeight: 0)
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)), data.count > 1024,
+              let image = UIImage(data: data), let cg = image.cgImage else { busy = false; return }
+        enqueue(cgImage: cg)
+        busy = false
     }
-    private func enqueue(cgImage: CGImage, seconds: Double) {
+    private func enqueue(cgImage: CGImage) {
         var pixelBuffer: CVPixelBuffer?
         let attrs: [String: Any] = [kCVPixelBufferCGImageCompatibilityKey as String: true, kCVPixelBufferCGBitmapContextCompatibilityKey as String: true]
         guard CVPixelBufferCreate(nil, cgImage.width, cgImage.height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pixelBuffer) == kCVReturnSuccess,
@@ -974,8 +993,9 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
         CVPixelBufferUnlockBaseAddress(pb, [])
         var format: CMVideoFormatDescription?
         guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pb, formatDescriptionOut: &format) == noErr, let format else { return }
-        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 15),
-                                        presentationTimeStamp: CMTime(seconds: seconds, preferredTimescale: 600),
+        // PTS 用主机时钟当前时间，与 controlTimebase 同步；DisplayImmediately 立即显示
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 5),
+                                        presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
                                         decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
         guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: pb, formatDescription: format,
@@ -1002,7 +1022,6 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate 
         completion()
     }
 }
-
 
 struct TaskDetailView: View {
     @EnvironmentObject var manager: DownloadManager
