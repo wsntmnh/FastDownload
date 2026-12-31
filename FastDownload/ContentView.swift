@@ -343,7 +343,7 @@ struct SettingsView: View {
                     Button("清除检测记录", role: .destructive) { PlayDiag.clearReport() }
                 } header: { Text("播放检测") } footer: { Text("播放闪退后重新打开软件，到这里看上次闪退原因，复制发给开发者。") }
                 Section {
-                    LabeledContent("版本", value: "1.10.4")
+                    LabeledContent("版本", value: "1.10.5")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -513,29 +513,72 @@ struct VLCPlayerView: View {
             let gb = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(0x0632)))
             if let text = String(data: bytes, encoding: gb), let utf8 = text.data(using: .utf8) { bytes = utf8 }
         }
-        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("subtitle-\(Int(Date().timeIntervalSince1970)).\(ext)")
+        // 简单英文名，避免原文件名空格/括号/中文在 VLC URI 解析出问题
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("subtitle.\(ext)")
         do { try bytes.write(to: dest, options: .atomic) } catch { subAlert = "保存字幕失败：\(error.localizedDescription)"; return }
+        // 先解析一份自绘兜底（srt/vtt）：VLC 真拒绝或字幕轨没出现时直接自绘显示
+        let cues = Self.parseCues(bytes)
         let before = (player.videoSubTitlesNames as? [String])?.count ?? 0
+        // libVLC 约定：addPlaybackSlave 返回 0=成功、-1=失败。
+        // 1.10.4 写反了（ok != 0 当成功），成功时反而弹"播放器拒绝"，
+        // 截图里弹窗后面字幕其实已经显示出来了，就是这个原因。
         let ok = player.addPlaybackSlave(dest, type: .subtitle, enforce: true)
-        guard ok != 0 else { subAlert = "字幕添加失败：播放器拒绝了该文件（\(url.lastPathComponent)），可能格式损坏。"; return }
+        if ok != 0 {
+            if !cues.isEmpty {
+                subCues = cues; subOverlayOn = true
+                hint("字幕已添加：\(url.lastPathComponent)")
+            } else {
+                subAlert = "字幕添加失败：播放器拒绝了该文件（\(url.lastPathComponent)），可能格式损坏。"
+            }
+            return
+        }
         hint("字幕已添加：\(url.lastPathComponent)")
-        // addPlaybackSlave 是异步生效的：等字幕轨出现后显式选中新轨，再确认
+        // addPlaybackSlave 异步生效：等新字幕轨出现后显式选中；
+        // 一直没出现就切自绘兜底，不再弹失败
         func selectNewTrack(attempt: Int) {
             let names = (player.videoSubTitlesNames as? [String]) ?? []
             let indexes = (player.videoSubTitlesIndexes as? [NSNumber]) ?? []
             if names.count > before, let last = indexes.last {
                 player.currentVideoSubTitleIndex = last.int32Value
+                subOverlayOn = false
                 hint("字幕已添加：\(url.lastPathComponent)")
                 return
             }
-            if player.currentVideoSubTitleIndex >= 0 { return }
             if attempt < 4 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { selectNewTrack(attempt: attempt + 1) }
-            } else {
-                subAlert = "字幕已提交但未生效：\(url.lastPathComponent)\n请确认字幕时间轴与视频匹配，或换 srt 格式重试。"
+            } else if !cues.isEmpty {
+                player.currentVideoSubTitleIndex = -1
+                subCues = cues; subOverlayOn = true
+                hint("字幕已添加：\(url.lastPathComponent)")
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { selectNewTrack(attempt: 0) }
+    }
+    static func parseCues(_ data: Data) -> [(Double, Double, String)] {
+        guard var text = String(data: data, encoding: .utf8) else { return [] }
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        text = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        func secs(_ t: String) -> Double? {
+            let parts = t.replacingOccurrences(of: ",", with: ".").split(separator: ":").map { Double($0) }
+            guard parts.count >= 2, parts.allSatisfy({ $0 != nil }) else { return nil }
+            let v = parts.compactMap { $0 }
+            return v.count == 3 ? v[0] * 3600 + v[1] * 60 + v[2] : v[0] * 60 + v[1]
+        }
+        var cues: [(Double, Double, String)] = []
+        for block in text.components(separatedBy: "\n\n") {
+            let lines = block.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            guard let ti = lines.firstIndex(where: { $0.contains("-->") }) else { continue }
+            let seg = lines[ti].components(separatedBy: "-->")
+            guard seg.count == 2,
+                  let a = secs(seg[0].trimmingCharacters(in: .whitespaces)),
+                  let b = secs(seg[1].trimmingCharacters(in: .whitespaces).split(separator: " ").first.map(String.init) ?? "") else { continue }
+            var body = lines[(ti + 1)...].joined(separator: "\n")
+            body = body.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\\{[^}]+\\}", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !body.isEmpty { cues.append((a, b, body)) }
+        }
+        return cues.sorted { $0.0 < $1.0 }
     }
     func takeScreenshot() {
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent("shot-\(Int(Date().timeIntervalSince1970)).jpg")
@@ -566,6 +609,9 @@ struct VLCPlayerView: View {
     @State private var subQuery = ""
     @State private var showSubSearch = false
     @State private var subAlert: String?
+    @State private var subCues: [(Double, Double, String)] = []
+    @State private var subOverlayOn = false
+    @State private var subOverlayText = ""
     @State private var pip = PiPBridge()
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
@@ -607,6 +653,14 @@ struct VLCPlayerView: View {
                         else { showControls.toggle() }
                         lastTap = Date()
                     }
+            }
+            if subOverlayOn && !subOverlayText.isEmpty {
+                VStack { Spacer()
+                    Text(subOverlayText).font(.title3.bold()).foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .shadow(color: .black, radius: 3, x: 0, y: 1)
+                        .padding(.horizontal, 24).padding(.bottom, showControls ? 110 : 36)
+                }.allowsHitTesting(false)
             }
             if !gestureHint.isEmpty {
                 Text(gestureHint).font(.headline).foregroundStyle(.white)
@@ -696,7 +750,7 @@ struct VLCPlayerView: View {
             }
         }.background(.black).ignoresSafeArea().preferredColorScheme(.dark)
         .onChange(of: scenePhase) { _, phase in if phase == .background && playing { pip.start(player: player) } }
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in tick += 1; if let pl = player { position = Double(pl.position); if tick % 5 == 0 { UserDefaults.standard.set(Double(pl.position), forKey: "pos_" + currentURL.lastPathComponent) } }; if let a = abA, let b = abB, b > a, position >= b { player?.position = Float(a); position = a }; if showSettings || showAudio || showSubs || showSubFile || showOnline || showSubSearch || showPlaylist || showInfo || screenshotURL != nil { showControls = true; lastTap = Date() } else if Date().timeIntervalSince(lastTap) > 5 { showControls = false } }
+        .onReceive(Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()) { _ in tick += 1; if let pl = player { position = Double(pl.position); if subOverlayOn { let t = Double(pl.time.intValue) / 1000; subOverlayText = subCues.last(where: { t >= $0.0 && t <= $0.1 })?.2 ?? "" }; if tick % 20 == 0 { UserDefaults.standard.set(Double(pl.position), forKey: "pos_" + currentURL.lastPathComponent) } }; if let a = abA, let b = abB, b > a, position >= b { player?.position = Float(a); position = a }; if showSettings || showAudio || showSubs || showSubFile || showOnline || showSubSearch || showPlaylist || showInfo || screenshotURL != nil { showControls = true; lastTap = Date() } else if Date().timeIntervalSince(lastTap) > 5 { showControls = false } }
         .sheet(isPresented: $showPlaylist) {
             NavigationStack {
                 List(playlist, id: \.path) { u in
@@ -758,7 +812,7 @@ struct VLCPlayerView: View {
             ForEach(Array(((player?.videoSubTitlesNames as? [String]) ?? []).enumerated()), id: \.offset) { i, name in
                 Button(name) { if let idx = player?.videoSubTitlesIndexes as? [NSNumber], i < idx.count { player?.currentVideoSubTitleIndex = idx[i].int32Value } }
             }
-            Button("关闭字幕") { player?.currentVideoSubTitleIndex = -1 }
+            Button("关闭字幕") { player?.currentVideoSubTitleIndex = -1; subOverlayOn = false; subOverlayText = "" }
             Button("取消", role: .cancel) {}
         }
     }
