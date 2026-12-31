@@ -343,7 +343,7 @@ struct SettingsView: View {
                     Button("清除检测记录", role: .destructive) { PlayDiag.clearReport() }
                 } header: { Text("播放检测") } footer: { Text("播放闪退后重新打开软件，到这里看上次闪退原因，复制发给开发者。") }
                 Section {
-                    LabeledContent("版本", value: "1.10.0")
+                    LabeledContent("版本", value: "1.10.4")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -442,7 +442,30 @@ struct VLCPlayerView: View {
     }
     func hint(_ t: String) {
         gestureHint = t
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if gestureHint == t { gestureHint = "" } }
+        showControls = true; lastTap = Date()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { if gestureHint == t { gestureHint = "" } }
+    }
+    // UIKit 文档选择器：UTType.data 全文件可选 + asCopy 系统复制进沙盒。
+    // 原 SwiftUI fileImporter 传动态 UTType(filenameExtension:) 类型，App 又未在
+    // Info.plist 声明字幕类型，.srt 的系统类型归 nPlayer 等其它 App 导出、
+    // 不与动态类型匹配，选择器里点选无反应、回调不触发。
+    func presentSubtitlePicker() {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
+        picker.allowsMultipleSelection = false
+        let delegate = SubtitlePickerDelegate { url in
+            // 先等选择器完全消失再加载/弹窗，否则 alert 在消失动画中被吞掉
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                if let url { loadSubtitleFile(url) }
+            }
+        }
+        subPickerDelegate = delegate
+        picker.delegate = delegate
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              var top = scene.keyWindow?.rootViewController else {
+            subAlert = "无法打开文件选择器，请重试。"; return
+        }
+        while let presented = top.presentedViewController { top = presented }
+        top.present(picker, animated: true)
     }
     func loadSubtitleFile(_ url: URL) {
         let exts: Set<String> = ["srt","ass","ssa","vtt","sub","sbv","ttml","dfxp","smi","sami","mpl","txt"]
@@ -471,13 +494,24 @@ struct VLCPlayerView: View {
         let before = (player.videoSubTitlesNames as? [String])?.count ?? 0
         let ok = player.addPlaybackSlave(dest, type: .subtitle, enforce: true)
         guard ok != 0 else { subAlert = "字幕添加失败：播放器拒绝了该文件（\(url.lastPathComponent)），可能格式损坏。"; return }
-        hint("字幕已添加")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-            let after = (player.videoSubTitlesNames as? [String])?.count ?? 0
-            if after <= before && player.currentVideoSubTitleIndex < 0 {
+        hint("字幕已添加：\(url.lastPathComponent)")
+        // addPlaybackSlave 是异步生效的：等字幕轨出现后显式选中新轨，再确认
+        func selectNewTrack(attempt: Int) {
+            let names = (player.videoSubTitlesNames as? [String]) ?? []
+            let indexes = (player.videoSubTitlesIndexes as? [NSNumber]) ?? []
+            if names.count > before, let last = indexes.last {
+                player.currentVideoSubTitleIndex = last.int32Value
+                hint("字幕已添加：\(url.lastPathComponent)")
+                return
+            }
+            if player.currentVideoSubTitleIndex >= 0 { return }
+            if attempt < 4 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { selectNewTrack(attempt: attempt + 1) }
+            } else {
                 subAlert = "字幕已提交但未生效：\(url.lastPathComponent)\n请确认字幕时间轴与视频匹配，或换 srt 格式重试。"
-            } else { hint("字幕已添加：\(url.lastPathComponent)") }
+            }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { selectNewTrack(attempt: 0) }
     }
     func takeScreenshot() {
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent("shot-\(Int(Date().timeIntervalSince1970)).jpg")
@@ -494,6 +528,7 @@ struct VLCPlayerView: View {
     @State private var showAudio = false
     @State private var showSubs = false
     @State private var showSubFile = false
+    @State private var subPickerDelegate: SubtitlePickerDelegate?
     @State private var showControls = true
     @State private var showSettings = false
     @State private var showSpeed = false
@@ -585,7 +620,7 @@ struct VLCPlayerView: View {
                             VStack(alignment: .leading, spacing: 0) {
                                 settingsRow("音轨") { showAudio = true }
                                 settingsRow("字幕") { showSubs = true }
-                                settingsRow("添加字幕") { showSettings = false; showSpeed = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showSubFile = true } }
+                                settingsRow("添加字幕") { showSettings = false; showSpeed = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { presentSubtitlePicker() } }
                                 settingsRow("在线字幕") { subQuery = currentURL.deletingPathExtension().lastPathComponent; showSubSearch = true }
                                 settingsRow("播放列表") { showPlaylist = true }
                                 settingsRow("上一集") { stepItem(-1) }
@@ -682,12 +717,6 @@ struct VLCPlayerView: View {
                 }
             }
             Button("取消", role: .cancel) {}
-        }
-        .fileImporter(isPresented: $showSubFile, allowedContentTypes: ["srt","ass","ssa","vtt","sub","sbv","ttml","dfxp","smi","sami","mpl"].compactMap { UTType(filenameExtension: $0) } + [.plainText, .text, .data, .item]) { result in
-            switch result {
-            case .success(let url): loadSubtitleFile(url)
-            case .failure(let error): subAlert = "选择字幕失败：\(error.localizedDescription)"
-            }
         }
         .alert("添加字幕", isPresented: Binding(get: { subAlert != nil }, set: { if !$0 { subAlert = nil } })) {
             Button("好", role: .cancel) { subAlert = nil }
@@ -1099,5 +1128,18 @@ struct DownloadedFilesView: View {
     func sizeText(_ url: URL) -> String {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         return ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+    }
+}
+
+// 文档选择器代理：选中回调 / 取消回调都先关选择器，再把 URL 交回播放页。
+final class SubtitlePickerDelegate: NSObject, UIDocumentPickerDelegate {
+    private let onPick: (URL?) -> Void
+    init(onPick: @escaping (URL?) -> Void) { self.onPick = onPick }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let url = urls.first
+        controller.dismiss(animated: true) { self.onPick(url) }
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        controller.dismiss(animated: true) { self.onPick(nil) }
     }
 }
