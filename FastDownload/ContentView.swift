@@ -7,6 +7,7 @@ import AVFoundation
 import CoreMedia
 import CoreVideo
 import MobileVLCKit
+import UniformTypeIdentifiers
 import AVKit
 import MediaPlayer
 
@@ -443,6 +444,41 @@ struct VLCPlayerView: View {
         gestureHint = t
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if gestureHint == t { gestureHint = "" } }
     }
+    func loadSubtitleFile(_ url: URL) {
+        let exts: Set<String> = ["srt","ass","ssa","vtt","sub","sbv","ttml","dfxp","smi","sami","mpl","txt"]
+        let ext = url.pathExtension.lowercased()
+        guard exts.contains(ext) else { subAlert = "不支持的字幕格式：.\(ext.isEmpty ? "无后缀" : ext)\n请选择 srt / ass / vtt 等字幕文件。"; return }
+        guard let player else { subAlert = "播放器还没准备好，请稍后再添加字幕。"; return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        // iCloud 文件先协调下载，再复制到本地临时目录：VLC 异步读安全作用域 URL 会被沙盒拒绝
+        var data: Data?
+        var readError: Error?
+        var coordError: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordError) { u in
+            do { data = try Data(contentsOf: u) } catch { readError = error }
+        }
+        if let coordError { subAlert = "读取字幕失败：\(coordError.localizedDescription)"; return }
+        if let readError { subAlert = "读取字幕失败：\(readError.localizedDescription)"; return }
+        guard var bytes = data, !bytes.isEmpty else { subAlert = "字幕文件是空的，无法添加。"; return }
+        // 中文字幕常见 GBK/GB18030 编码，转 UTF-8 再给 VLC，避免乱码/不显示
+        if String(data: bytes, encoding: .utf8) == nil {
+            let gb = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(0x0632)))
+            if let text = String(data: bytes, encoding: gb), let utf8 = text.data(using: .utf8) { bytes = utf8 }
+        }
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("subtitle-\(Int(Date().timeIntervalSince1970)).\(ext)")
+        do { try bytes.write(to: dest, options: .atomic) } catch { subAlert = "保存字幕失败：\(error.localizedDescription)"; return }
+        let before = (player.videoSubTitlesNames as? [String])?.count ?? 0
+        let ok = player.addPlaybackSlave(dest, type: .subtitle, enforce: true)
+        guard ok else { subAlert = "字幕添加失败：播放器拒绝了该文件（\(url.lastPathComponent)），可能格式损坏。"; return }
+        hint("字幕已添加")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            let after = (player.videoSubTitlesNames as? [String])?.count ?? 0
+            if after <= before && player.currentVideoSubTitleIndex < 0 {
+                subAlert = "字幕已提交但未生效：\(url.lastPathComponent)\n请确认字幕时间轴与视频匹配，或换 srt 格式重试。"
+            } else { hint("字幕已添加：\(url.lastPathComponent)") }
+        }
+    }
     func takeScreenshot() {
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent("shot-\(Int(Date().timeIntervalSince1970)).jpg")
         player?.saveVideoSnapshot(at: dest.path, withWidth: 0, andHeight: 0)
@@ -470,6 +506,7 @@ struct VLCPlayerView: View {
     @State private var showOnline = false
     @State private var subQuery = ""
     @State private var showSubSearch = false
+    @State private var subAlert: String?
     @State private var pip = PiPBridge()
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
@@ -548,7 +585,7 @@ struct VLCPlayerView: View {
                             VStack(alignment: .leading, spacing: 0) {
                                 settingsRow("音轨") { showAudio = true }
                                 settingsRow("字幕") { showSubs = true }
-                                settingsRow("添加字幕") { showSubFile = true }
+                                settingsRow("添加字幕") { showSettings = false; showSpeed = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showSubFile = true } }
                                 settingsRow("在线字幕") { subQuery = currentURL.deletingPathExtension().lastPathComponent; showSubSearch = true }
                                 settingsRow("播放列表") { showPlaylist = true }
                                 settingsRow("上一集") { stepItem(-1) }
@@ -646,12 +683,15 @@ struct VLCPlayerView: View {
             }
             Button("取消", role: .cancel) {}
         }
-        .fileImporter(isPresented: $showSubFile, allowedContentTypes: [.item]) { result in
-            if case .success(let url) = result {
-                _ = url.startAccessingSecurityScopedResource()
-                player?.addPlaybackSlave(url, type: .subtitle, enforce: true)
+        .fileImporter(isPresented: $showSubFile, allowedContentTypes: ["srt","ass","ssa","vtt","sub","sbv","ttml","dfxp","smi","sami","mpl"].compactMap { UTType(filenameExtension: $0) } + [.plainText, .text, .data, .item]) { result in
+            switch result {
+            case .success(let url): loadSubtitleFile(url)
+            case .failure(let error): subAlert = "选择字幕失败：\(error.localizedDescription)"
             }
         }
+        .alert("添加字幕", isPresented: Binding(get: { subAlert != nil }, set: { if !$0 { subAlert = nil } })) {
+            Button("好", role: .cancel) { subAlert = nil }
+        } message: { Text(subAlert ?? "") }
         .alert("搜索字幕", isPresented: $showSubSearch) { TextField("电影名", text: $subQuery); Button("搜索") { searchSubs() }; Button("取消", role: .cancel) {} }
         .confirmationDialog("在线字幕", isPresented: $showOnline) {
             ForEach(Array(onlineSubs.enumerated()), id: \.offset) { _, item in
