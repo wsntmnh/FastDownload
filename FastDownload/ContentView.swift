@@ -134,6 +134,7 @@ struct DownloadRow: View {
     @ObservedObject var item: DownloadItem
     @Binding var previewURL: URL?
     @State private var showDetail = false
+    @State private var showDeleteConfirm = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -193,23 +194,23 @@ struct DownloadRow: View {
                         try? FileManager.default.linkItem(at: found ?? (FileManager.default.fileExists(atPath: item.finalURL.path) ? item.finalURL : item.partURL), to: link)
                         previewURL = FileManager.default.fileExists(atPath: link.path) ? link : item.partURL
                     } label: { Label("边下边看", systemImage: "play.rectangle.fill") }
-                    Button(role: .destructive) { manager.cancelAndDelete(item) } label: {
-                        Label("取消", systemImage: "xmark")
+                    Button(role: .destructive) { showDeleteConfirm = true } label: {
+                        Label("删除", systemImage: "trash")
                     }
                 case .paused, .failed, .waiting:
                     Button { manager.resume(item) } label: { Label("继续", systemImage: "play.fill") }
-                    Button(role: .destructive) { manager.cancelAndDelete(item) } label: {
+                    Button(role: .destructive) { showDeleteConfirm = true } label: {
                         Label("删除", systemImage: "trash")
                     }
                 case .finished:
                     Button { previewURL = item.finalURL } label: { Label("播放", systemImage: "play.rectangle.fill") }
                     ShareLink(item: item.finalURL) { Label("分享", systemImage: "square.and.arrow.up") }
-                    Button(role: .destructive) { manager.deleteFinishedFile(item) } label: {
+                    Button(role: .destructive) { showDeleteConfirm = true } label: {
                         Label("删除", systemImage: "trash")
                     }
                 case .magnet:
                     Button { manager.resumeMagnet(item) } label: { Label("开始下载", systemImage: "play.fill") }
-                    Button(role: .destructive) { manager.cancelAndDelete(item) } label: {
+                    Button(role: .destructive) { showDeleteConfirm = true } label: {
                         Label("删除", systemImage: "trash")
                     }
                 }
@@ -221,6 +222,17 @@ struct DownloadRow: View {
         .contentShape(Rectangle())
         .onTapGesture { showDetail = true }
         .sheet(isPresented: $showDetail) { TaskDetailView(item: item) }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) { showDeleteConfirm = true } label: { Label("删除", systemImage: "trash") }
+        }
+        .confirmationDialog("删除这个下载任务？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+            Button("删除任务", role: .destructive) {
+                if item.state == .finished { manager.deleteFinishedFile(item) } else { manager.cancelAndDelete(item) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(item.state == .finished ? "\(item.fileName)\n任务和已下载文件都会删除，不能恢复。" : "\(item.fileName)\n任务和未下载完的文件都会删除，不能恢复。")
+        }
     }
 
     private var videoURL: URL? {
