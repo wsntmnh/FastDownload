@@ -1,5 +1,5 @@
 极速下载（FastDownload）
-版本：1.10.5 build 52
+版本：1.10.6 build 53
 bundle：com.shidongliang.fastdownload
 最低 iOS 17，未签名 IPA，用 Sideloadly / AltStore 自签安装。
 
@@ -30,3 +30,5 @@ bundle：com.shidongliang.fastdownload
 1.10.4 同时修复：播放中右边上下滑音量没反应——原代码每次新建未挂入界面的 MPVolumeView 设置滑杆不生效，改为常驻隐藏音量视图设置系统音量，左亮度右音量共用手势处理、设置面板不拦截，带百分比提示。
 1.10.4 同时修画中画只有声音：对照成熟截图桥方案，改为播放中持续预喂帧（PiP 启动时 layer 已有画面）、controlTimebase 与主机时钟同步、PTS 用主机时钟、启动前先喂一帧。nPlayer 闭源无公开实现，libVLC 原生 PiP 只在 4.0，当前 MobileVLCKit 3.7 只能走截图桥。
 1.10.5 修复：字幕能选但提示"播放器拒绝"——根因是 addPlaybackSlave 返回值判断写反（libVLC 0=成功、-1=失败，旧代码把成功当失败，字幕其实已显示）。改为正确判断，字幕复制为简单英文名 subtitle.srt，并加自绘字幕兜底：VLC 拒绝或字幕轨未出现时解析 srt/vtt 自行显示。
+
+1.10.6 新增：下载任务删除需确认（列表按钮和左滑删除都先弹确认，显示文件名，点删除任务才删，取消不删；下载中任务也改为删除入口）。
