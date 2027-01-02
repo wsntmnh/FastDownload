@@ -116,6 +116,8 @@ final class TorrentTask {
     private var timer: Timer?
     private var metadataSent = false
     private var finished = false
+    private var pollCount = 0
+    private var polling = false
 
     var onHash: ((_ hash: String) -> Void)?
     var onProgress: ((_ downloaded: Int64, _ total: Int64, _ peers: Int, _ message: String) -> Void)?
@@ -150,7 +152,7 @@ final class TorrentTask {
         // 给磁力补齐内置 Tracker + 已有 web seed 保留，找 peer 更快
         var full = magnet
         let existing = Set(MagnetInfo.parse(magnet)?.trackers ?? [])
-        for tracker in TorrentUtil.builtinTrackers where !existing.contains(tracker) {
+        for tracker in TorrentUtil.builtinTrackers.prefix(24) where !existing.contains(tracker) { // 只加前24个，92个全加announce风暴
             if let encoded = tracker.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
                 full += "&tr=\(encoded)"
             }
@@ -163,13 +165,17 @@ final class TorrentTask {
             onFail?(error as String? ?? "磁力链接解析失败")
             return
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            self?.poll()
-        }
+        PlayDiag.logDownload("磁力开始 hash=\(hash ?? "?")")
+        timer?.invalidate()
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.poll() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
         poll()
     }
 
     private func poll() {
+        guard !polling else { return }
+        polling = true; defer { polling = false }
         guard let hash, !finished,
               let st = TorrentBridge.shared().status(forHash: hash) else { return }
         let name = st["name"] as? String ?? ""
@@ -187,6 +193,10 @@ final class TorrentTask {
         let message = hasMetadata
             ? "磁力下载中 · 连接 \(peers) · 做种 \(seeds)"
             : "\(state) · 连接 \(peers)"
+        pollCount += 1
+        if pollCount % 30 == 0 {
+            PlayDiag.logDownload("磁力进度 \(done)/\(total) peer=\(peers) seed=\(seeds) 状态=\(state) 内存=\(PlayDiag.memoryText)")
+        }
         onProgress?(done, total, peers, message)
         if isFinished {
             finished = true
@@ -199,6 +209,7 @@ final class TorrentTask {
     func stop() {
         timer?.invalidate()
         timer = nil
+        PlayDiag.logDownload("磁力停止 hash=\(hash ?? "?")")
         if let hash { TorrentBridge.shared().pauseHash(hash) }
         TorrentBridge.shared().saveState()
     }
