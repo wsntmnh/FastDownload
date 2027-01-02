@@ -6,15 +6,16 @@ import MobileVLCKit
 // 信号崩溃记录：全局 C 缓冲 + 纯 POSIX handler（异步信号安全）
 var crashPathBuffer: [CChar] = []
 func crashSignalHandler(_ s: Int32) {
-    let fd = crashPathBuffer.withUnsafeBufferPointer { open($0.baseAddress, O_WRONLY | O_CREAT | O_TRUNC, 0o644) }
-    if fd >= 0 {
+    let fp = crashPathBuffer.withUnsafeBufferPointer { fopen($0.baseAddress, "w") }
+    if let fp {
+        let fd = fileno(fp)
         var msg: [CChar] = Array("signal crash, see download log in Settings\n".utf8CString)
         // 信号号写成一位/两位数字，避免格式化函数
         let tens = s / 10, ones = s % 10
         var digits: [CChar] = [CChar(48 + tens), CChar(48 + ones), 10]
         _ = msg.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count - 1) }
         _ = digits.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
-        close(fd)
+        fclose(fp)
     }
     signal(s, SIG_DFL)
     raise(s)
