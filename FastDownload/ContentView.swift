@@ -172,8 +172,8 @@ struct DownloadRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if item.peerCount > 0 || item.state == .magnet {
-                Text("种子：\(item.peerCount) peer · \(DownloadStore.formatSpeed(item.speed)) · \(Int(item.progress * 100))%")
+            if item.peerCount > 0 || item.state == .magnet || item.torrentHash != nil {
+                Text("种子 \(item.seedCount)/已知\(item.knownSeedCount >= 0 ? "\(item.knownSeedCount)" : "--") · 连接 \(item.peerCount)（传数据 \(item.activePeerCount)）· ↓\(DownloadStore.formatSpeed(item.speed)) ↑\(DownloadStore.formatSpeed(item.uploadSpeed))")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if !item.message.isEmpty {
@@ -365,7 +365,7 @@ struct SettingsView: View {
                     Button("清除崩溃记录", role: .destructive) { PlayDiag.clearReport() }
                 } header: { Text("崩溃数据") } footer: { Text("闪退后重新打开软件，到这里截图或复制崩溃数据发给开发者。含上次崩溃、下载日志、内存和磁盘可用。") }
                 Section {
-                    LabeledContent("版本", value: "1.10.7")
+                    LabeledContent("版本", value: "1.10.9")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -1164,6 +1164,31 @@ struct TaskDetailView: View {
                         }
                     }
                 } header: { Text("任务进度 · \(item.state.title)") }
+                if item.torrentHash != nil || item.state == .magnet || item.peerCount > 0 {
+                    Section("种子与连接数据") {
+                        LabeledContent("已连接做种", value: "\(item.seedCount) 个")
+                        LabeledContent("Tracker 已知做种 / 下载者",
+                                       value: "\(item.knownSeedCount >= 0 ? "\(item.knownSeedCount)" : "未知") / \(item.knownPeerCount >= 0 ? "\(item.knownPeerCount)" : "未知")")
+                        LabeledContent("连接总数 / 传数据 / 被阻塞",
+                                       value: "\(item.peerCount) / \(item.activePeerCount) / \(item.chokedPeerCount)")
+                        LabeledContent("uTP 连接 / 加密连接 / 直链种子",
+                                       value: "\(item.utpPeerCount) / \(item.encryptedPeerCount) / \(item.webSeedCount)")
+                        LabeledContent("下载 / 上传速度",
+                                       value: "↓\(DownloadStore.formatSpeed(item.speed)) ↑\(DownloadStore.formatSpeed(item.uploadSpeed))")
+                        LabeledContent("已上传 / 分享率",
+                                       value: "\(DownloadStore.formatBytes(item.uploadedBytes)) / \(item.downloadedBytes > 0 ? String(format: "%.2f", Double(item.uploadedBytes) / Double(item.downloadedBytes)) : "--")")
+                        LabeledContent("可用副本", value: item.availability > 0 ? String(format: "%.2f", item.availability) : "--")
+                        LabeledContent("分片", value: item.piecesTotal > 0 ? "\(item.piecesHave) / \(item.piecesTotal)" : "--")
+                        LabeledContent("最快节点 / 前5占比",
+                                       value: "\(DownloadStore.formatSpeed(item.topPeerSpeed)) / \(Int(item.topPeerShare * 100))%")
+                        if !item.speedDiagnosis.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("速度诊断").font(.subheadline.bold())
+                                Text(item.speedDiagnosis).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
                 Section("文件（\(files.count)）") {
                     if files.isEmpty {
                         Text("正在获取种子信息，稍等…").foregroundStyle(.secondary)
