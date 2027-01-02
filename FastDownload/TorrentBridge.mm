@@ -116,13 +116,11 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
     pack.set_int(sp::max_queued_disk_bytes, 16 * 1024 * 1024);
     pack.set_int(sp::send_buffer_watermark, 512 * 1024);
     pack.set_int(sp::send_buffer_low_watermark, 128 * 1024);
-    pack.set_int(sp::send_buffer_upper_watermark, 1024 * 1024);
     pack.set_int(sp::aio_threads, 4);
     pack.set_int(sp::hashing_threads, 2);
     pack.set_int(sp::read_cache_line_size, 32);
     pack.set_int(sp::write_cache_line_size, 32);
     pack.set_int(sp::request_queue_time, 3);
-    pack.set_int(sp::max_request_queue_time, 10);
     pack.set_int(sp::whole_pieces_threshold, 20);
     pack.set_int(sp::file_pool_size, 40);
     pack.set_bool(sp::announce_to_all_trackers, false); // 92 tracker全announce=风暴
