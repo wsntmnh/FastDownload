@@ -3,43 +3,6 @@ import Darwin
 import UIKit
 import MobileVLCKit
 
-// 信号崩溃记录：sigaction + backtrace_symbols_fd 直接写 fd（不分配内存）
-// signal=5 是 SIGTRAP：Swift 运行时陷阱（并发独占访问/越界/整数溢出/强制解包），
-// 不是内存被系统杀（那不会留下信号记录）。记录信号号、出错地址、最后动作、调用栈。
-var crashPathBuffer: [CChar] = []
-var crashMarkBuffer: [CChar] = Array(repeating: 0, count: 256)
-func crashWrite(_ fd: Int32, _ s: String) {
-    var b = Array(s.utf8CString)
-    _ = b.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count - 1) }
-}
-func crashWriteHex(_ fd: Int32, _ v: UInt) {
-    let hex: [CChar] = Array("0123456789abcdef".utf8CString)
-    var out: [CChar] = [48, 120]
-    var shift = 60
-    while shift >= 0 { out.append(hex[Int((v >> UInt(shift)) & 0xf)]); shift -= 4 }
-    out.append(10)
-    _ = out.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
-}
-func crashSignalHandler(_ s: Int32, _ info: UnsafeMutablePointer<siginfo_t>?, _ ctx: UnsafeMutableRawPointer?) {
-    let fd = crashPathBuffer.withUnsafeBufferPointer { open($0.baseAddress, O_WRONLY | O_CREAT | O_TRUNC, 0o644) }
-    if fd >= 0 {
-        crashWrite(fd, "signal=")
-        var digits: [CChar] = [CChar(48 + s / 10), CChar(48 + s % 10), 10]
-        _ = digits.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
-        crashWrite(fd, "fault_addr=")
-        crashWriteHex(fd, UInt(bitPattern: info?.pointee.si_addr))
-        crashWrite(fd, "last_action=")
-        _ = crashMarkBuffer.withUnsafeBufferPointer { write(fd, $0.baseAddress, strlen($0.baseAddress)) }
-        crashWrite(fd, "\nbacktrace:\n")
-        var frames = [UnsafeMutableRawPointer?](repeating: nil, count: 64)
-        let n = backtrace(&frames, 64)
-        if n > 0 { backtrace_symbols_fd(&frames, n, fd) }
-        close(fd)
-    }
-    signal(s, SIG_DFL)
-    raise(s)
-}
-
 // 播放检测：崩溃面包屑 + 异常/信号记录 + 播放前自检
 enum PlayDiag {
     static var dir: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
@@ -84,18 +47,11 @@ enum PlayDiag {
     static func install() {
         // 预先把崩溃文件路径存成 C 字符串，信号处理里只用 open/write/close
         // （旧版在信号上下文里用 Swift String/FileHandle，非异步信号安全，会二次崩溃掩盖真因）
-        crashPathBuffer = Array(crashURL.path.utf8CString)
+        FDInstallCrashHandler(crashURL.path)
         mark("app_start")
         NSSetUncaughtExceptionHandler { ex in
             let text = "时间 \(Date())\n类型 NSException\n名称 \(ex.name.rawValue)\n原因 \(ex.reason ?? "未知")\n堆栈\n\(ex.callStackSymbols.joined(separator: "\n"))\n面包屑\n\((try? String(contentsOf: PlayDiag.crumbURL, encoding: .utf8)) ?? "无")\n下载日志\n\((try? String(contentsOf: PlayDiag.logURL, encoding: .utf8)) ?? "无")"
             try? text.write(to: PlayDiag.crashURL, atomically: true, encoding: .utf8)
-        }
-        for sig in [SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP] {
-            var act = sigaction()
-            act.__sigaction_u.__sa_sigaction = crashSignalHandler
-            act.sa_flags = SA_SIGINFO
-            sigemptyset(&act.sa_mask)
-            sigaction(sig, &act, nil)
         }
         logDownload("软件启动 内存=\(memoryText) 磁盘可用=\(diskFreeText)")
     }
@@ -120,10 +76,7 @@ enum PlayDiag {
         return parts.isEmpty ? "暂无闪退记录" : parts.joined(separator: "\n\n")
     }
     /// 记录崩溃前最后动作（写进全局 C 缓冲，信号处理里原样输出定位位置）
-    static func mark(_ s: String) {
-        let bytes = Array(s.utf8.prefix(200))
-        for i in 0..<crashMarkBuffer.count { crashMarkBuffer[i] = i < bytes.count ? CChar(bitPattern: bytes[i]) : 0 }
-    }
+    static func mark(_ s: String) { FDMarkLastAction(String(s.prefix(200))) }
     static var bufferCount = 0
     private static var lastPlaybackSave = Date.distantPast
     private static var lastPlayerState: Int32 = -1
