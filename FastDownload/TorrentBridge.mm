@@ -24,6 +24,46 @@
 #include <string>
 #include <vector>
 
+
+#include <csignal>
+#include <cstring>
+#include <execinfo.h>
+#include <fcntl.h>
+#include <unistd.h>
+namespace {
+char gCrashPath[1024] = {0};
+char gLastAction[256] = {0};
+void writeStr(int fd, const char *s) { if (s) { ssize_t r = write(fd, s, strlen(s)); (void)r; } }
+void crashHandler(int sig, siginfo_t *info, void *) {
+    int fd = open(gCrashPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        char buf[128];
+        int n = snprintf(buf, sizeof(buf), "signal=%d\nfault_addr=%p\nlast_action=%s\nbacktrace:\n",
+                         sig, info ? info->si_addr : nullptr, gLastAction);
+        if (n > 0) { ssize_t r = write(fd, buf, (size_t)n); (void)r; }
+        void *frames[64];
+        int count = backtrace(frames, 64);
+        if (count > 0) backtrace_symbols_fd(frames, count, fd);
+        close(fd);
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+} // namespace
+void FDInstallCrashHandler(const char *path) {
+    if (path) { strncpy(gCrashPath, path, sizeof(gCrashPath) - 1); }
+    struct sigaction act;
+    memset(&act, 0, sizeof(act));
+    act.sa_sigaction = crashHandler;
+    act.sa_flags = SA_SIGINFO;
+    sigemptyset(&act.sa_mask);
+    int sigs[] = {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP};
+    for (int s : sigs) sigaction(s, &act, nullptr);
+}
+void FDMarkLastAction(const char *action) {
+    if (action) { strncpy(gLastAction, action, sizeof(gLastAction) - 1); gLastAction[sizeof(gLastAction)-1]=0; }
+}
+
 namespace lt = libtorrent;
 
 namespace {
