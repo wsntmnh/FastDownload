@@ -135,6 +135,7 @@ struct DownloadRow: View {
     @Binding var previewURL: URL?
     @State private var showDetail = false
     @State private var showDeleteConfirm = false
+    @State private var cachedVideoURL: URL?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -150,7 +151,7 @@ struct DownloadRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if let vurl = videoURL { ResolutionText(url: vurl) }
+            if let vurl = cachedVideoURL { ResolutionText(url: vurl) }
             if item.state == .downloading || item.state == .paused || item.state == .waiting {
                 ProgressView(value: item.progress)
                 HStack {
@@ -219,6 +220,14 @@ struct DownloadRow: View {
             .buttonStyle(.borderless)
         }
         .padding(.vertical, 4)
+        .task(id: item.state) {
+            // 只在状态变化时找一次视频文件；旧版每次刷新都枚举任务目录
+            for _ in 0..<6 {
+                if let u = videoURL { cachedVideoURL = u; break }
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                if Task.isCancelled { break }
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture { showDetail = true }
         .sheet(isPresented: $showDetail) { TaskDetailView(item: item) }
@@ -351,11 +360,12 @@ struct SettingsView: View {
                 }
                 Section {
                     Text(PlayDiag.lastReport).font(.footnote).textSelection(.enabled)
-                    Button("复制检测结果") { UIPasteboard.general.string = PlayDiag.lastReport }
-                    Button("清除检测记录", role: .destructive) { PlayDiag.clearReport() }
-                } header: { Text("播放检测") } footer: { Text("播放闪退后重新打开软件，到这里看上次闪退原因，复制发给开发者。") }
+                    Button("复制崩溃数据") { UIPasteboard.general.string = PlayDiag.lastReport }
+                    ShareLink(item: PlayDiag.lastReport) { Text("分享崩溃数据") }
+                    Button("清除崩溃记录", role: .destructive) { PlayDiag.clearReport() }
+                } header: { Text("崩溃数据") } footer: { Text("闪退后重新打开软件，到这里截图或复制崩溃数据发给开发者。含上次崩溃、下载日志、内存和磁盘可用。") }
                 Section {
-                    LabeledContent("版本", value: "1.10.5")
+                    LabeledContent("版本", value: "1.10.7")
                     Text("下载的文件保存在「文件」App 的「极速下载」文件夹里。磁力下载走 DHT+Tracker 找 peer，前台下载最快。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
