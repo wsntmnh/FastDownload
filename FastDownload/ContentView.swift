@@ -162,7 +162,7 @@ struct DownloadRow: View {
                         Text(DownloadStore.formatSpeed(item.speed))
                         if !item.etaText.isEmpty { Text(item.etaText) }
                     }
-                    Text("\(Int(item.progress * 100))%")
+                    Text("\(Int(min(max(item.progress.isFinite ? item.progress : 0, 0), 1) * 100))%")
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -457,7 +457,7 @@ struct VLCPlayerView: View {
             .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.7), lineWidth: 1))
     }
-    func timeText(_ ms: Int32) -> String { let s = Int(ms)/1000; return String(format: "%d:%02d:%02d", s/3600, (s%3600)/60, s%60) }
+    func timeText(_ ms: Int32) -> String { let s = max(0, Int(ms))/1000; return String(format: "%d:%02d:%02d", s/3600, (s%3600)/60, s%60) }
     let url: URL
     @State private var currentURL: URL
     @State private var showPlaylist = false
@@ -589,7 +589,7 @@ struct VLCPlayerView: View {
         var cues: [(Double, Double, String)] = []
         for block in text.components(separatedBy: "\n\n") {
             let lines = block.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-            guard let ti = lines.firstIndex(where: { $0.contains("-->") }) else { continue }
+            guard let ti = lines.firstIndex(where: { $0.contains("-->") }), ti + 1 < lines.count else { continue }
             let seg = lines[ti].components(separatedBy: "-->")
             guard seg.count == 2,
                   let a = secs(seg[0].trimmingCharacters(in: .whitespaces)),
@@ -654,7 +654,7 @@ struct VLCPlayerView: View {
                         dragBase = nil; dragLeft = nil
                         guard !locked else { return }
                         if abs(v.translation.width) > abs(v.translation.height) * 1.5, abs(v.translation.width) > 40 {
-                            let sec = Int32(v.translation.width / 10)
+                            let sec = Int32(min(max(v.translation.width / 10, -3600), 3600))
                             if sec >= 0 { player?.jumpForward(sec) } else { player?.jumpBackward(-sec) }
                             hint(sec >= 0 ? "快进 \(sec)秒" : "快退 \(-sec)秒")
                         }
@@ -874,11 +874,16 @@ struct VLCView: UIViewRepresentable {
         var status: Binding<String>?
         var position: Binding<Double>?
         func mediaPlayerStateChanged(_ aNotification: Notification) {
-            guard let p = player else { return }
-            if p.state == .buffering { PlayDiag.bufferCount += 1 }
-            PlayDiag.savePlayback(player: p)
-            let s = "状态 \(p.state.rawValue) 时长 \(p.media?.length.intValue ?? 0)ms 可播 \(p.isSeekable)"
-            DispatchQueue.main.async { self.status?.wrappedValue = s; self.position?.wrappedValue = Double(p.position) }
+            // VLC 在其内部线程回调：旧版直接在此改 PlayDiag.bufferCount 并写文件，
+            // 与主线程读同一变量并发独占访问 -> Swift 陷阱 SIGTRAP(signal=5)。
+            // 全部回主线程，且节流保存。
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let p = self.player else { return }
+                PlayDiag.notePlayerState(p)
+                self.status?.wrappedValue = "状态 \(p.state.rawValue) 时长 \(p.media?.length.intValue ?? 0)ms 可播 \(p.isSeekable)"
+                let pos = Double(p.position)
+                if pos.isFinite { self.position?.wrappedValue = min(max(pos, 0), 1) }
+            }
         }
     }
 }
@@ -1093,7 +1098,7 @@ final class PiPBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate,
     func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool { !(player?.isPlaying ?? false) }
     func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
     func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval skipInterval: CMTime, completion: @escaping () -> Void) {
-        let delta = Int32(CMTimeGetSeconds(skipInterval))
+        let delta = Int32(min(max(CMTimeGetSeconds(skipInterval).isFinite ? CMTimeGetSeconds(skipInterval) : 0, -3600), 3600))
         if delta >= 0 { player?.jumpForward(delta) } else { player?.jumpBackward(-delta) }
         completion()
     }
@@ -1152,7 +1157,7 @@ struct TaskDetailView: View {
                             Text("\(DownloadStore.formatBytes(item.downloadedBytes)) / \(item.totalBytes > 0 ? DownloadStore.formatBytes(item.totalBytes) : "未知")")
                             Spacer()
                             if item.state == .downloading { Text(DownloadStore.formatSpeed(item.speed)) }
-                            Text("\(Int(item.progress * 100))%")
+                            Text("\(Int(min(max(item.progress.isFinite ? item.progress : 0, 0), 1) * 100))%")
                         }.font(.caption).foregroundStyle(.secondary)
                         if !item.message.isEmpty {
                             Text(item.message).font(.caption).foregroundStyle(.secondary)
