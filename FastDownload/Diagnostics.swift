@@ -79,7 +79,7 @@ enum PlayDiag {
     static func mark(_ s: String) { FDMarkLastAction(String(s.prefix(200))) }
     static var bufferCount = 0
     private static var lastPlaybackSave = Date.distantPast
-    private static var lastPlayerState: Int32 = -1
+    private static var lastPlayerState = -1
     /// VLC 状态回调不在主线程：只在主线程调用本方法；缓冲只计进入次数，
     /// 保存节流 5 秒。旧版每次状态变化（缓冲821次）都跨线程改计数+写文件，
     /// Swift 并发独占访问陷阱即 SIGTRAP(signal=5)，是最可能崩溃点。
