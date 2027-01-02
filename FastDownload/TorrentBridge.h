@@ -4,6 +4,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// libtorrent (官方 arvidn/libtorrent v2.0.11，CI 从源码编译) 的最小 ObjC 桥接。
 /// Swift 只通过这个接口操作磁力任务，不直接碰 C++。
+/// 崩溃记录（C 实现，信号处理里只用 open/write/backtrace_symbols_fd）
+void FDInstallCrashHandler(const char *path);
+void FDMarkLastAction(const char *action);
+
 @interface TorrentBridge : NSObject
 
 + (instancetype)shared;
