@@ -1,6 +1,24 @@
 import Foundation
+import Darwin
 import UIKit
 import MobileVLCKit
+
+// 信号崩溃记录：全局 C 缓冲 + 纯 POSIX handler（异步信号安全）
+var crashPathBuffer: [CChar] = []
+func crashSignalHandler(_ s: Int32) {
+    let fd = crashPathBuffer.withUnsafeBufferPointer { open($0.baseAddress, O_WRONLY | O_CREAT | O_TRUNC, 0o644) }
+    if fd >= 0 {
+        var msg: [CChar] = Array("signal crash, see download log in Settings\n".utf8CString)
+        // 信号号写成一位/两位数字，避免格式化函数
+        let tens = s / 10, ones = s % 10
+        var digits: [CChar] = [CChar(48 + tens), CChar(48 + ones), 10]
+        _ = msg.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count - 1) }
+        _ = digits.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
+        close(fd)
+    }
+    signal(s, SIG_DFL)
+    raise(s)
+}
 
 // 播放检测：崩溃面包屑 + 异常/信号记录 + 播放前自检
 enum PlayDiag {
@@ -8,24 +26,52 @@ enum PlayDiag {
     static var crumbURL: URL { dir.appendingPathComponent(".play-breadcrumb.txt") }
     static var crashURL: URL { dir.appendingPathComponent(".last-crash.txt") }
 
+    static var logURL: URL { dir.appendingPathComponent(".download-log.txt") }
+    private static let logLock = NSLock()
+    /// 下载诊断日志：开始/停止/每30秒进度/内存警告，设置里可看可复制可截图
+    static func logDownload(_ line: String) {
+        logLock.lock(); defer { logLock.unlock() }
+        let fmt = DateFormatter(); fmt.dateFormat = "MM-dd HH:mm:ss"
+        let text = "[\(fmt.string(from: Date()))] \(line)\n"
+        if let fh = FileHandle(forWritingAtPath: logURL.path) {
+            fh.seekToEndOfFile(); fh.write(Data(text.utf8)); try? fh.close()
+        } else {
+            try? text.write(to: logURL, atomically: true, encoding: .utf8)
+        }
+        // 日志上限 256KB，超了截断保留后半
+        if let data = try? Data(contentsOf: logURL), data.count > 256 * 1024 {
+            try? data.suffix(128 * 1024).write(to: logURL, options: .atomic)
+        }
+    }
+    static var memoryText: String {
+        var info = mach_task_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+            }
+        }
+        guard kr == KERN_SUCCESS else { return "未知" }
+        return ByteCountFormatter.string(fromByteCount: Int64(info.resident_size), countStyle: .memory)
+    }
+    static var diskFreeText: String {
+        let v = try? dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        guard let free = v?.volumeAvailableCapacityForImportantUsage else { return "未知" }
+        return ByteCountFormatter.string(fromByteCount: free, countStyle: .file)
+    }
+
     static func install() {
+        // 预先把崩溃文件路径存成 C 字符串，信号处理里只用 open/write/close
+        // （旧版在信号上下文里用 Swift String/FileHandle，非异步信号安全，会二次崩溃掩盖真因）
+        crashPathBuffer = Array(crashURL.path.utf8CString)
         NSSetUncaughtExceptionHandler { ex in
-            let text = "时间 \(Date())\n类型 NSException\n名称 \(ex.name.rawValue)\n原因 \(ex.reason ?? "未知")\n堆栈\n\(ex.callStackSymbols.joined(separator: "\n"))\n面包屑\n\((try? String(contentsOf: PlayDiag.crumbURL, encoding: .utf8)) ?? "无")"
+            let text = "时间 \(Date())\n类型 NSException\n名称 \(ex.name.rawValue)\n原因 \(ex.reason ?? "未知")\n堆栈\n\(ex.callStackSymbols.joined(separator: "\n"))\n面包屑\n\((try? String(contentsOf: PlayDiag.crumbURL, encoding: .utf8)) ?? "无")\n下载日志\n\((try? String(contentsOf: PlayDiag.logURL, encoding: .utf8)) ?? "无")"
             try? text.write(to: PlayDiag.crashURL, atomically: true, encoding: .utf8)
         }
         for sig in [SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP] {
-            signal(sig) { s in
-                // 信号上下文只做最简文件写入
-                let path = PlayDiag.crashURL.path
-                let msg = "信号崩溃 signal=\(s)\n"
-                if let fh = FileHandle(forWritingAtPath: path) {
-                    fh.seekToEndOfFile(); fh.write(Data(msg.utf8)); try? fh.close()
-                } else {
-                    FileManager.default.createFile(atPath: path, contents: Data(msg.utf8))
-                }
-                signal(s, SIG_DFL); raise(s)
-            }
+            signal(sig, crashSignalHandler)
         }
+        logDownload("软件启动 内存=\(memoryText) 磁盘可用=\(diskFreeText)")
     }
 
     static func breadcrumb(_ step: String, file: String, size: Int64) {
@@ -41,6 +87,10 @@ enum PlayDiag {
             parts.append("上次播放未正常结束（可能闪退）：\n" + b)
         }
         if let i = try? String(contentsOf: infoURL, encoding: .utf8), !i.isEmpty { parts.append("最近播放：\n" + i) }
+        parts.append("当前内存 \(memoryText) 磁盘可用 \(diskFreeText) 系统 \(UIDevice.current.systemVersion)")
+        if let l = try? String(contentsOf: logURL, encoding: .utf8), !l.isEmpty {
+            parts.append("下载日志（最近）：\n" + String(l.suffix(4000)))
+        }
         return parts.isEmpty ? "暂无闪退记录" : parts.joined(separator: "\n\n")
     }
     static var bufferCount = 0
@@ -148,6 +198,7 @@ enum PlayDiag {
     }
     static func clearReport() {
         try? FileManager.default.removeItem(at: crashURL); clearBreadcrumb()
+        try? FileManager.default.removeItem(at: logURL)
     }
 
     struct Check { var ok: Bool; var text: String }
@@ -181,15 +232,20 @@ enum PlayDiag {
 import AVFoundation
 enum VideoResolution {
     private static var cache: [String: String] = [:]
+    private static var negativeAt: [String: Date] = [:]
     private static let lock = NSLock()
+    static func clearCache() { lock.lock(); cache.removeAll(); negativeAt.removeAll(); lock.unlock() }
     static func text(for url: URL?) async -> String {
         guard let url, FileManager.default.fileExists(atPath: url.path) else { return "--" }
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
         let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
         guard size > 1024 else { return "--" }
-        let key = "\(url.path)|\(size)"
-        lock.lock(); let hit = cache[key]; lock.unlock()
+        let key = url.path // 不带size：下载中size每秒变，旧key每秒失效重读16MB
+        lock.lock(); let hit = cache[key]
+        let neg = negativeAt[key].map { Date().timeIntervalSince($0) < 30 } ?? false
+        lock.unlock()
         if let hit { return hit }
+        if neg { return "--" }
         var result: String?
         // AVAsset：mp4/mov/m4v 最准
         if ["mp4","mov","m4v","3gp"].contains(url.pathExtension.lowercased()) {
@@ -204,7 +260,12 @@ enum VideoResolution {
         }
         if result == nil { result = parseHeader(url) }
         let value = result ?? "--"
-        if result != nil { lock.lock(); cache[key] = value; lock.unlock() }
+        lock.lock()
+        if result != nil {
+            if cache.count > 64 { cache.removeAll() }
+            cache[key] = value
+        } else { negativeAt[key] = Date() }
+        lock.unlock()
         return value
     }
     private static func read(_ url: URL, offset: UInt64, count: Int) -> Data {
@@ -216,8 +277,8 @@ enum VideoResolution {
     private static func parseHeader(_ url: URL) -> String? {
         let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber
         let total = size?.int64Value ?? 0
-        var chunks = [read(url, offset: 0, count: 8 * 1024 * 1024)]
-        if total > 16 * 1024 * 1024 { chunks.append(read(url, offset: UInt64(total - 8 * 1024 * 1024), count: 8 * 1024 * 1024)) }
+        var chunks = [read(url, offset: 0, count: 2 * 1024 * 1024)]
+        if total > 4 * 1024 * 1024 { chunks.append(read(url, offset: UInt64(total - 1024 * 1024), count: 1024 * 1024)) }
         for data in chunks {
             if let r = parseMP4(data) ?? parseMKV(data) ?? parseAVI(data) { return r }
         }
