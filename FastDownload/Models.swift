@@ -60,6 +60,23 @@ final class DownloadItem: ObservableObject, Identifiable, Codable {
     @Published var speed: Double = 0 // bytes per second
     @Published var message: String = ""
     @Published var peerCount: Int = 0
+    // 种子/连接数据（磁力任务，1.10.9）
+    @Published var seedCount: Int = 0          // 已连接做种
+    @Published var knownSeedCount: Int = -1    // Tracker 已知做种，-1 未知
+    @Published var knownPeerCount: Int = -1    // Tracker 已知下载者
+    @Published var activePeerCount: Int = 0    // 正在传数据的连接
+    @Published var chokedPeerCount: Int = 0    // 被对方阻塞的连接
+    @Published var utpPeerCount: Int = 0
+    @Published var encryptedPeerCount: Int = 0
+    @Published var webSeedCount: Int = 0
+    @Published var uploadSpeed: Double = 0
+    @Published var availability: Double = 0    // 可用副本数
+    @Published var piecesHave: Int = 0
+    @Published var piecesTotal: Int = 0
+    @Published var uploadedBytes: Int64 = 0
+    @Published var topPeerSpeed: Double = 0
+    @Published var topPeerShare: Double = 0    // 前5节点占总速度比例
+    @Published var speedDiagnosis: String = ""
     var segments: [Segment] = []
     var supportsRange: Bool = false
     var resumeData: Data?
