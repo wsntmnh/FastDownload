@@ -108,6 +108,20 @@ enum TorrentUtil {
     ]
 }
 
+/// 种子/连接数据快照（详情页显示 + 速度诊断）
+struct TorrentStats {
+    var peers = 0, seeds = 0, knownSeeds = -1, knownPeers = -1
+    var listSeeds = 0, listPeers = 0, connectCandidates = 0
+    var activePeers = 0, chokedPeers = 0, utpPeers = 0
+    var encryptedPeers = 0, webSeeds = 0, connectingPeers = 0, snubbedPeers = 0
+    var downRate: Double = 0, upRate: Double = 0 // 平滑后
+    var availability: Double = 0
+    var piecesHave = 0, piecesTotal = 0
+    var uploaded: Int64 = 0
+    var topPeerRate: Double = 0, topPeerShare: Double = 0
+    var diagnosis = ""
+}
+
 /// 一个磁力任务：把 magnet 交给 libtorrent，轮询状态回调界面。
 final class TorrentTask {
     let itemID: UUID
@@ -118,9 +132,12 @@ final class TorrentTask {
     private var finished = false
     private var pollCount = 0
     private var polling = false
+    private var smoothDown: Double = 0
+    private var smoothUp: Double = 0
+    private var rateHistory: [Double] = [] // 最近30秒 payload 速度，算波动
 
     var onHash: ((_ hash: String) -> Void)?
-    var onProgress: ((_ downloaded: Int64, _ total: Int64, _ peers: Int, _ message: String) -> Void)?
+    var onProgress: ((_ downloaded: Int64, _ total: Int64, _ stats: TorrentStats, _ message: String) -> Void)?
     var onMetadata: ((_ name: String, _ total: Int64) -> Void)?
     var onFinish: ((_ name: String) -> Void)?
     var onFail: ((_ message: String) -> Void)?
@@ -181,8 +198,7 @@ final class TorrentTask {
         let name = st["name"] as? String ?? ""
         let total = (st["total"] as? NSNumber)?.int64Value ?? 0
         let done = (st["done"] as? NSNumber)?.int64Value ?? 0
-        let peers = (st["peers"] as? NSNumber)?.intValue ?? 0
-        let seeds = (st["seeds"] as? NSNumber)?.intValue ?? 0
+        func intVal(_ k: String) -> Int { (st[k] as? NSNumber)?.intValue ?? 0 }
         let state = st["state"] as? String ?? ""
         let hasMetadata = (st["hasMetadata"] as? NSNumber)?.boolValue ?? false
         let isFinished = (st["finished"] as? NSNumber)?.boolValue ?? false
@@ -190,20 +206,84 @@ final class TorrentTask {
             metadataSent = true
             onMetadata?(name, total)
         }
+        // 速度用 libtorrent 的 payload 速率平滑显示。旧版靠界面每0.5秒采样
+        // 已下字节差，磁力进度1秒才更新一次，采样一半是0一半是双倍，显示必抖。
+        let rawDown = Double(intVal("payloadDownRate"))
+        let rawUp = Double(intVal("payloadUpRate"))
+        smoothDown = smoothDown == 0 ? rawDown : smoothDown * 0.7 + rawDown * 0.3
+        smoothUp = smoothUp == 0 ? rawUp : smoothUp * 0.7 + rawUp * 0.3
+        if hasMetadata, !isFinished {
+            rateHistory.append(rawDown)
+            if rateHistory.count > 30 { rateHistory.removeFirst(rateHistory.count - 30) }
+        }
+        var stats = TorrentStats()
+        stats.peers = intVal("peers"); stats.seeds = intVal("seeds")
+        stats.knownSeeds = intVal("knownSeeds"); stats.knownPeers = intVal("knownPeers")
+        stats.listSeeds = intVal("listSeeds"); stats.listPeers = intVal("listPeers")
+        stats.connectCandidates = intVal("connectCandidates")
+        stats.activePeers = intVal("activePeers"); stats.chokedPeers = intVal("chokedPeers")
+        stats.utpPeers = intVal("utpPeers"); stats.encryptedPeers = intVal("encryptedPeers")
+        stats.webSeeds = intVal("webSeeds"); stats.connectingPeers = intVal("connectingPeers")
+        stats.snubbedPeers = intVal("snubbedPeers")
+        stats.downRate = smoothDown; stats.upRate = smoothUp
+        stats.availability = (st["availability"] as? NSNumber)?.doubleValue ?? 0
+        stats.piecesHave = intVal("piecesHave"); stats.piecesTotal = intVal("piecesTotal")
+        stats.uploaded = (st["totalUploaded"] as? NSNumber)?.int64Value ?? 0
+        stats.topPeerRate = Double(intVal("topPeerRate"))
+        let top5 = Double((st["top5Rate"] as? NSNumber)?.int64Value ?? 0)
+        stats.topPeerShare = rawDown > 0 ? min(1, top5 / rawDown) : 0
+        stats.diagnosis = diagnose(stats, rawDown: rawDown, hasMetadata: hasMetadata,
+                                   progress: total > 0 ? Double(done) / Double(total) : 0)
         let message = hasMetadata
-            ? "磁力下载中 · 连接 \(peers) · 做种 \(seeds)"
-            : "\(state) · 连接 \(peers)"
+            ? "磁力下载中 · 连接 \(stats.peers) · 做种 \(stats.seeds)"
+            : "\(state) · 连接 \(stats.peers)"
         pollCount += 1
         if pollCount % 30 == 0 {
-            PlayDiag.logDownload("磁力进度 \(done)/\(total) peer=\(peers) seed=\(seeds) 状态=\(state) 内存=\(PlayDiag.memoryText)")
+            PlayDiag.logDownload("磁力进度 \(done)/\(total) peer=\(stats.peers) seed=\(stats.seeds) 传数据=\(stats.activePeers) 被阻塞=\(stats.chokedPeers) 速度=\(Int(rawDown)) 状态=\(state) 内存=\(PlayDiag.memoryText)")
         }
-        onProgress?(done, total, peers, message)
+        onProgress?(done, total, stats, message)
         if isFinished {
             finished = true
             timer?.invalidate()
             TorrentBridge.shared().saveState()
             onFinish?(name)
         }
+    }
+
+    /// 按种子/连接数据判断速度为什么不稳定（详情页显示）
+    private func diagnose(_ s: TorrentStats, rawDown: Double, hasMetadata: Bool, progress: Double) -> String {
+        guard hasMetadata else { return "还在获取种子信息，连上节点后才有速度" }
+        var reasons: [String] = []
+        if s.seeds == 0, s.knownSeeds <= 0 {
+            reasons.append("没连上做种节点，靠普通节点互传，速度容易忽高忽低")
+        } else if s.seeds == 0 {
+            reasons.append("已知做种 \(s.knownSeeds) 个但还没连上，正在排队连接")
+        }
+        if s.peers >= 20, s.activePeers <= max(2, s.peers / 10) {
+            reasons.append("连接 \(s.peers) 个但真正在传数据的只有 \(s.activePeers) 个，多数节点慢或不给数据")
+        }
+        if s.peers >= 10, s.chokedPeers * 10 > s.peers * 7 {
+            reasons.append("\(s.chokedPeers) 个节点阻塞了我们（对方上传名额满），等名额轮换时会一阵快一阵慢")
+        }
+        if rawDown > 0, s.topPeerShare > 0.6 {
+            reasons.append("前5个节点占了 \(Int(s.topPeerShare * 100))% 速度，靠少数节点，节点一断开就掉速")
+        }
+        if s.availability > 0, s.availability < 1.1, progress < 0.9 {
+            reasons.append(String(format: "种子可用副本只有 %.2f，稀有分片要等节点", s.availability))
+        }
+        if rateHistory.count >= 10 {
+            let avg = rateHistory.reduce(0, +) / Double(rateHistory.count)
+            if avg > 10240 {
+                let variance = rateHistory.reduce(0) { $0 + ($1 - avg) * ($1 - avg) } / Double(rateHistory.count)
+                let cv = variance.squareRoot() / avg
+                if cv > 0.9 {
+                    reasons.append("最近30秒速度波动大（平均 \(DownloadStore.formatSpeed(avg))，最低 \(DownloadStore.formatSpeed(rateHistory.min() ?? 0))，最高 \(DownloadStore.formatSpeed(rateHistory.max() ?? 0))）")
+                }
+            }
+        }
+        if s.webSeeds > 0 { reasons.append("有 \(s.webSeeds) 个直链种子在传，这部分相对稳定") }
+        if reasons.isEmpty { return "节点状态正常，波动多半来自对方节点速度和网络" }
+        return reasons.joined(separator: "；")
     }
 
     func stop() {
