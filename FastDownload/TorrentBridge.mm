@@ -14,6 +14,8 @@
 #include <libtorrent/hex.hpp>
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/file_storage.hpp>
+#include <libtorrent/peer_info.hpp>
+#include <algorithm>
 
 #include <fstream>
 #include <map>
@@ -122,18 +124,28 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
                                      | lt::alert_category::storage);
     // 找 peer / 连接加速：连接数和连接速度拉高（对照 libtorrent 官方调优文档）
     pack.set_int(sp::connections_limit, 200); // 1.10.7: 500连接在iOS易OOM/抖动，200足够
-    pack.set_int(sp::connection_speed, 50);
-    pack.set_int(sp::torrent_connect_boost, 50);
+    pack.set_int(sp::connection_speed, 30); // 1.10.9: 连接太快 churn 大，慢速节点不断进出致速度抖
+    pack.set_int(sp::torrent_connect_boost, 30);
     pack.set_int(sp::max_peerlist_size, 2000);
     pack.set_int(sp::peer_connect_timeout, 15);
-    pack.set_int(sp::request_timeout, 60);
-    pack.set_int(sp::peer_timeout, 120);
-    pack.set_int(sp::max_out_request_queue, 500);
-    pack.set_int(sp::max_allowed_in_request_queue, 500);
+    pack.set_int(sp::request_timeout, 30); // 慢节点请求早超时换节点，旧值60秒拖住分片
+    pack.set_int(sp::peer_timeout, 60);    // 死连接早释放名额，旧值120秒占着连接数
+    pack.set_int(sp::inactivity_timeout, 120);
+    pack.set_int(sp::handshake_timeout, 10);
+    pack.set_int(sp::max_out_request_queue, 300);
+    pack.set_int(sp::max_allowed_in_request_queue, 200);
     pack.set_int(sp::active_downloads, 3);
     pack.set_int(sp::active_seeds, 3);
     pack.set_int(sp::active_limit, 5);
-    pack.set_int(sp::unchoke_slots_limit, 8);
+    pack.set_int(sp::unchoke_slots_limit, 12);
+    // 1.10.9 速度稳定：按上传速率开名额（互惠换下载名额）、做种优先快节点、
+    // TCP/uTP 不互相节流（uTP 延迟拥塞控制在忙碌 WiFi 上锯齿掉速）、
+    // 优先补完已开始的分片（少留半成品分片等慢节点）
+    pack.set_int(sp::choking_algorithm, sp::rate_based_choker);
+    pack.set_int(sp::seed_choking_algorithm, sp::fastest_upload);
+    pack.set_int(sp::mixed_mode_algorithm, sp::prefer_tcp);
+    pack.set_bool(sp::prioritize_partial_pieces, true);
+    pack.set_int(sp::suggest_mode, sp::suggest_read_cache);
     pack.set_bool(sp::enable_dht, true);
     pack.set_bool(sp::enable_lsd, true);
     pack.set_bool(sp::enable_upnp, true);
@@ -152,7 +164,7 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
                  "router.utorrent.com:6881,dht.libtorrent.org:25401");
     pack.set_int(sp::checking_mem_usage, 128);
     pack.set_bool(sp::prefer_udp_trackers, true);
-    pack.set_int(sp::num_want, 200);
+    pack.set_int(sp::num_want, 100); // Tracker 一次返回太多慢节点，连接 churn
     pack.set_int(sp::max_queued_disk_bytes, 16 * 1024 * 1024);
     pack.set_int(sp::send_buffer_watermark, 512 * 1024);
     pack.set_int(sp::send_buffer_low_watermark, 128 * 1024);
@@ -160,8 +172,8 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
     pack.set_int(sp::hashing_threads, 2);
     pack.set_int(sp::read_cache_line_size, 32);
     pack.set_int(sp::write_cache_line_size, 32);
-    pack.set_int(sp::request_queue_time, 3);
-    pack.set_int(sp::whole_pieces_threshold, 20);
+    pack.set_int(sp::request_queue_time, 2);
+    pack.set_int(sp::whole_pieces_threshold, 5); // 整片请求门槛低些，慢节点不整片拖住
     pack.set_int(sp::file_pool_size, 40);
     pack.set_bool(sp::announce_to_all_trackers, false); // 92 tracker全announce=风暴
     pack.set_bool(sp::announce_to_all_tiers, false);
@@ -253,6 +265,8 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
         if (error) *error = toNS(ec.message());
         return nil;
     }
+    handle.set_max_connections(120); // 单任务连接上限，双任务不互相抢满200
+    handle.set_max_uploads(12);
     _handles[hash] = handle;
     _resumePaths[hash] = toStd(resumePath);
     return toNS(hash);
@@ -291,14 +305,58 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
     }
     // 周期性保存 resume 数据（每任务30秒一次，原全局计数器双任务时5秒一次写盘）
     if (!st.is_finished && ++_pollCounts[hashKey] % 30 == 0) it->second.save_resume_data();
+    // 种子/连接明细（1.10.9）：逐连接统计，分析速度为什么抖
+    int activePeers = 0, chokedPeers = 0, utpPeers = 0, encryptedPeers = 0, webSeeds = 0;
+    int connectingPeers = 0, snubbedPeers = 0;
+    std::vector<int> peerRates;
+    try {
+        std::vector<lt::peer_info> infos;
+        it->second.get_peer_info(infos);
+        for (auto const &pi : infos) {
+            if (pi.payload_down_speed > 0) { activePeers++; peerRates.push_back(pi.payload_down_speed); }
+            if (pi.flags & lt::peer_info::remote_choked) chokedPeers++;
+            if (pi.flags & lt::peer_info::utp_socket) utpPeers++;
+            if ((pi.flags & lt::peer_info::rc4_encrypted) ||
+                (pi.flags & lt::peer_info::plaintext_encrypted)) encryptedPeers++;
+            if (pi.flags & lt::peer_info::connecting) connectingPeers++;
+            if (pi.flags & lt::peer_info::snubbed) snubbedPeers++;
+            if ((pi.connection_type & lt::peer_info::web_seed) ||
+                (pi.connection_type & lt::peer_info::http_seed)) webSeeds++;
+        }
+    } catch (...) {}
+    std::sort(peerRates.begin(), peerRates.end(), std::greater<int>());
+    long long top5 = 0;
+    for (size_t i = 0; i < peerRates.size() && i < 5; ++i) top5 += peerRates[i];
+    int piecesTotal = 0;
+    if (auto ti = it->second.torrent_file()) piecesTotal = ti->num_pieces();
     return @{
         @"name": toNS(st.name),
         @"total": @(st.total_wanted),
         @"done": @(st.total_wanted_done),
         @"downRate": @(st.download_rate),
         @"upRate": @(st.upload_rate),
+        @"payloadDownRate": @(st.download_payload_rate),
+        @"payloadUpRate": @(st.upload_payload_rate),
+        @"totalUploaded": @(st.total_payload_upload),
         @"peers": @(st.num_peers),
         @"seeds": @(st.num_seeds),
+        @"knownSeeds": @(st.num_complete),
+        @"knownPeers": @(st.num_incomplete),
+        @"listSeeds": @(st.list_seeds),
+        @"listPeers": @(st.list_peers),
+        @"connectCandidates": @(st.connect_candidates),
+        @"activePeers": @(activePeers),
+        @"chokedPeers": @(chokedPeers),
+        @"utpPeers": @(utpPeers),
+        @"encryptedPeers": @(encryptedPeers),
+        @"webSeeds": @(webSeeds),
+        @"connectingPeers": @(connectingPeers),
+        @"snubbedPeers": @(snubbedPeers),
+        @"availability": @(st.distributed_copies),
+        @"piecesHave": @(st.num_pieces),
+        @"piecesTotal": @(piecesTotal),
+        @"topPeerRate": @(peerRates.empty() ? 0 : peerRates[0]),
+        @"top5Rate": @((long long)top5),
         @"progress": @(st.progress),
         @"state": state,
         @"finished": @(st.is_finished),
