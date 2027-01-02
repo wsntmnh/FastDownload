@@ -188,6 +188,6 @@ enum DownloadStore {
     }
 
     static func formatSpeed(_ speed: Double) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(speed), countStyle: .file) + "/s"
+        ByteCountFormatter.string(fromByteCount: Int64(max(0, min(speed, 1e12))), countStyle: .file) + "/s"
     }
 }
