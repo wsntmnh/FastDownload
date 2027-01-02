@@ -388,12 +388,29 @@ final class DownloadManager: NSObject, ObservableObject {
         task.onHash = { [weak self, weak item] hash in
             DispatchQueue.main.async { item?.torrentHash = hash; self?.persist() }
         }
-        task.onProgress = { [weak item] downloaded, total, peers, message in
+        task.onProgress = { [weak item] downloaded, total, stats, message in
             DispatchQueue.main.async {
                 guard let item, item.state == .downloading else { return }
                 if total > 0 { item.totalBytes = total }
                 item.downloadedBytes = max(item.downloadedBytes, downloaded)
-                item.peerCount = peers
+                item.peerCount = stats.peers
+                item.seedCount = stats.seeds
+                item.knownSeedCount = stats.knownSeeds
+                item.knownPeerCount = stats.knownPeers
+                item.activePeerCount = stats.activePeers
+                item.chokedPeerCount = stats.chokedPeers
+                item.utpPeerCount = stats.utpPeers
+                item.encryptedPeerCount = stats.encryptedPeers
+                item.webSeedCount = stats.webSeeds
+                item.speed = stats.downRate
+                item.uploadSpeed = stats.upRate
+                item.availability = stats.availability
+                item.piecesHave = stats.piecesHave
+                item.piecesTotal = stats.piecesTotal
+                item.uploadedBytes = stats.uploaded
+                item.topPeerSpeed = stats.topPeerRate
+                item.topPeerShare = stats.topPeerShare
+                if item.speedDiagnosis != stats.diagnosis { item.speedDiagnosis = stats.diagnosis }
                 item.message = message
             }
         }
@@ -567,6 +584,8 @@ final class DownloadManager: NSObject, ObservableObject {
     private func sampleSpeeds() {
         let now = Date()
         for item in items where item.state == .downloading {
+            // 磁力速度由 TorrentTask 用 libtorrent 速率平滑给出，这里采样会抖
+            if item.torrentHash != nil || item.urlString.lowercased().hasPrefix("magnet:") { continue }
             if let (date, bytes) = lastSample[item.id] {
                 let dt = now.timeIntervalSince(date)
                 if dt > 0 {
