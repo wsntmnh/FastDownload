@@ -19,6 +19,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <cstdio>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -36,8 +38,16 @@ std::vector<char> readFile(std::string const &path) {
 }
 
 void writeFile(std::string const &path, std::vector<char> const &data) {
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    if (out) out.write(data.data(), (std::streamsize)data.size());
+    // 原子写：先写临时文件再 rename，避免崩溃/并发时 resume 文件写一半损坏
+    std::string tmp = path + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return;
+        out.write(data.data(), (std::streamsize)data.size());
+        out.flush();
+        if (!out) { std::remove(tmp.c_str()); return; }
+    }
+    std::rename(tmp.c_str(), path.c_str());
 }
 
 } // namespace
@@ -47,6 +57,8 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
     std::map<std::string, lt::torrent_handle> _handles;      // infohash hex -> handle
     std::map<std::string, std::string> _resumePaths;         // infohash hex -> resume file
     std::string _statePath;
+    std::map<std::string, int> _pollCounts;
+    std::set<std::string> _prioritized;
     std::mutex _mutex;
 }
 
@@ -69,19 +81,19 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
     pack.set_int(sp::alert_mask, lt::alert_category::error | lt::alert_category::status
                                      | lt::alert_category::storage);
     // 找 peer / 连接加速：连接数和连接速度拉高（对照 libtorrent 官方调优文档）
-    pack.set_int(sp::connections_limit, 500);
-    pack.set_int(sp::connection_speed, 200);
-    pack.set_int(sp::torrent_connect_boost, 200);
-    pack.set_int(sp::max_peerlist_size, 8000);
+    pack.set_int(sp::connections_limit, 200); // 1.10.7: 500连接在iOS易OOM/抖动，200足够
+    pack.set_int(sp::connection_speed, 50);
+    pack.set_int(sp::torrent_connect_boost, 50);
+    pack.set_int(sp::max_peerlist_size, 2000);
     pack.set_int(sp::peer_connect_timeout, 15);
     pack.set_int(sp::request_timeout, 60);
     pack.set_int(sp::peer_timeout, 120);
-    pack.set_int(sp::max_out_request_queue, 1500);
-    pack.set_int(sp::max_allowed_in_request_queue, 2000);
-    pack.set_int(sp::active_downloads, 10);
-    pack.set_int(sp::active_seeds, 10);
-    pack.set_int(sp::active_limit, 20);
-    pack.set_int(sp::unchoke_slots_limit, 20);
+    pack.set_int(sp::max_out_request_queue, 500);
+    pack.set_int(sp::max_allowed_in_request_queue, 500);
+    pack.set_int(sp::active_downloads, 3);
+    pack.set_int(sp::active_seeds, 3);
+    pack.set_int(sp::active_limit, 5);
+    pack.set_int(sp::unchoke_slots_limit, 8);
     pack.set_bool(sp::enable_dht, true);
     pack.set_bool(sp::enable_lsd, true);
     pack.set_bool(sp::enable_upnp, true);
@@ -98,15 +110,23 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
     pack.set_str(sp::dht_bootstrap_nodes,
                  "router.bittorrent.com:6881,dht.transmissionbt.com:6881,"
                  "router.utorrent.com:6881,dht.libtorrent.org:25401");
-    pack.set_int(sp::checking_mem_usage, 512);
+    pack.set_int(sp::checking_mem_usage, 128);
     pack.set_bool(sp::prefer_udp_trackers, true);
-    pack.set_int(sp::num_want, 500);
-    pack.set_int(sp::max_queued_disk_bytes, 64 * 1024 * 1024);
-    pack.set_int(sp::send_buffer_watermark, 1024 * 1024);
+    pack.set_int(sp::num_want, 200);
+    pack.set_int(sp::max_queued_disk_bytes, 16 * 1024 * 1024);
+    pack.set_int(sp::send_buffer_watermark, 512 * 1024);
+    pack.set_int(sp::send_buffer_low_watermark, 128 * 1024);
+    pack.set_int(sp::send_buffer_upper_watermark, 1024 * 1024);
+    pack.set_int(sp::aio_threads, 4);
+    pack.set_int(sp::hashing_threads, 2);
+    pack.set_int(sp::read_cache_line_size, 32);
+    pack.set_int(sp::write_cache_line_size, 32);
+    pack.set_int(sp::request_queue_time, 3);
+    pack.set_int(sp::max_request_queue_time, 10);
     pack.set_int(sp::whole_pieces_threshold, 20);
-    pack.set_int(sp::file_pool_size, 100);
-    pack.set_bool(sp::announce_to_all_trackers, true);
-    pack.set_bool(sp::announce_to_all_tiers, true);
+    pack.set_int(sp::file_pool_size, 40);
+    pack.set_bool(sp::announce_to_all_trackers, false); // 92 tracker全announce=风暴
+    pack.set_bool(sp::announce_to_all_tiers, false);
     pack.set_bool(sp::apply_ip_filter_to_trackers, false);
 
     lt::session_params params;
@@ -187,7 +207,8 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
     atp.save_path = toStd(savePath);
     atp.flags &= ~lt::torrent_flags::paused;
     atp.flags |= lt::torrent_flags::auto_managed;
-    atp.flags |= lt::torrent_flags::sequential_download;
+    // 1.10.7: 不再 sequential_download（顺序下载只请求下几片，速度抖动/被choke）；
+    // 改为 metadata 到达后给首尾片高优先级，兼顾边下边看与群速度稳定
     // BEP19 web seed：种子/magnet 里的直链源 libtorrent 会自动用 HTTP 拉数据
     lt::torrent_handle handle = _session->add_torrent(atp, ec);
     if (ec) {
@@ -204,8 +225,9 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
     [self drainAlertsLocked];
     auto it = _handles.find(toStd(hash));
     if (it == _handles.end() || !it->second.is_valid()) return nil;
-    lt::torrent_status st = it->second.status(
-        lt::torrent_handle::query_name | lt::torrent_handle::query_save_path);
+    lt::torrent_status st;
+    try { st = it->second.status(
+        lt::torrent_handle::query_name | lt::torrent_handle::query_save_path); } catch (...) { return nil; }
     NSString *state = @"下载中";
     switch (st.state) {
         case lt::torrent_status::checking_files: state = @"校验文件"; break;
@@ -217,9 +239,20 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
         default: break;
     }
     if (st.paused && !st.is_finished) state = @"已暂停";
-    // 周期性保存 resume 数据，杀进程也能续
-    static int counter = 0;
-    if (++counter % 10 == 0) it->second.save_resume_data();
+    // 首尾片高优先级（边下边看需要文件头，MKV索引常在尾部）
+    std::string hashKey = toStd(hash);
+    if (st.has_metadata && !_prioritized.count(hashKey)) {
+        _prioritized.insert(hashKey);
+        if (auto ti = it->second.torrent_file()) {
+            int np = ti->num_pieces();
+            for (int i = 0; i < np && i < 32; ++i)
+                it->second.piece_priority(lt::piece_index_t(i), lt::top_priority);
+            for (int i = np > 8 ? np - 8 : 0; i < np; ++i)
+                it->second.piece_priority(lt::piece_index_t(i), lt::top_priority);
+        }
+    }
+    // 周期性保存 resume 数据（每任务30秒一次，原全局计数器双任务时5秒一次写盘）
+    if (!st.is_finished && ++_pollCounts[hashKey] % 30 == 0) it->second.save_resume_data();
     return @{
         @"name": toNS(st.name),
         @"total": @(st.total_wanted),
@@ -277,12 +310,14 @@ void writeFile(std::string const &path, std::vector<char> const &data) {
     std::lock_guard<std::mutex> lock(_mutex);
     auto it = _handles.find(toStd(hash));
     if (it == _handles.end() || !_session) return;
-    it->second.save_resume_data();
-    [self drainAlertsLocked];
-    _session->remove_torrent(it->second,
-                             deleteFiles ? lt::session::delete_files : lt::remove_flags_t{});
+    lt::torrent_handle handle = it->second;
     _handles.erase(it);
     _resumePaths.erase(toStd(hash));
+    _pollCounts.erase(toStd(hash));
+    _prioritized.erase(toStd(hash));
+    if (!deleteFiles) handle.save_resume_data();
+    _session->remove_torrent(handle,
+                             deleteFiles ? lt::session::delete_files : lt::remove_flags_t{});
     [self saveStateLocked];
 }
 
