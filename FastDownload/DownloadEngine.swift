@@ -20,6 +20,11 @@ final class DownloadManager: NSObject, ObservableObject {
     private var lastSample: [UUID: (Date, Int64)] = [:]
     private var saveCounter = 0
     private var torrentTasks: [UUID: TorrentTask] = [:]
+    // URLSession delegate 在后台队列回调，与主线程同时读写字典会并发崩溃，统一加锁
+    private let dictLock = NSLock()
+    private func locked<T>(_ body: () -> T) -> T { dictLock.lock(); defer { dictLock.unlock() }; return body() }
+    private let persistQueue = DispatchQueue(label: "fd.persist", qos: .utility)
+    private var lastPersist = Date.distantPast
 
     private final class SegmentContext {
         let itemID: UUID
@@ -44,14 +49,21 @@ final class DownloadManager: NSObject, ObservableObject {
         // 恢复后台任务对应关系
         bgSession.getAllTasks { [weak self] tasks in
             guard let self else { return }
-            for task in tasks {
-                if let downloadTask = task as? URLSessionDownloadTask,
-                   let desc = task.taskDescription,
-                   let uuid = UUID(uuidString: desc) {
-                    self.bgTasks[uuid] = downloadTask
-                    self.bgTaskItem[task.taskIdentifier] = uuid
+            self.locked {
+                for task in tasks {
+                    if let downloadTask = task as? URLSessionDownloadTask,
+                       let desc = task.taskDescription,
+                       let uuid = UUID(uuidString: desc) {
+                        self.bgTasks[uuid] = downloadTask
+                        self.bgTaskItem[task.taskIdentifier] = uuid
+                    }
                 }
             }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
+                                               object: nil, queue: .main) { _ in
+            PlayDiag.logDownload("收到内存警告 内存=\(PlayDiag.memoryText)，清分辨率缓存")
+            VideoResolution.clearCache()
         }
         speedTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.sampleSpeeds()
@@ -500,7 +512,7 @@ final class DownloadManager: NSObject, ObservableObject {
             let task = session.dataTask(with: req)
             let context = SegmentContext(itemID: item.id, segmentIndex: index)
             context.baseDone = segment.done
-            segmentTasks[task.taskIdentifier] = context
+            locked { segmentTasks[task.taskIdentifier] = context }
             task.resume()
             slots -= 1
         }
@@ -569,7 +581,17 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 
     func persist() {
-        DownloadStore.save(items)
+        // 节流+串行后台写：进度回调频繁时不再每5秒主线程同步编码写盘
+        let now = Date()
+        guard now.timeIntervalSince(lastPersist) > 2 else { return }
+        lastPersist = now
+        let snapshot = items
+        persistQueue.async { DownloadStore.save(snapshot) }
+    }
+    func persistNow() {
+        lastPersist = Date()
+        let snapshot = items
+        persistQueue.async { DownloadStore.save(snapshot) }
     }
 
     private func item(by id: UUID) -> DownloadItem? {
@@ -582,7 +604,7 @@ final class DownloadManager: NSObject, ObservableObject {
 extension DownloadManager: URLSessionDataDelegate, URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let context = segmentTasks[dataTask.taskIdentifier],
+        guard let context = locked({ segmentTasks[dataTask.taskIdentifier] }),
               let http = response as? HTTPURLResponse else {
             completionHandler(.allow)
             return
@@ -614,7 +636,7 @@ extension DownloadManager: URLSessionDataDelegate, URLSessionDownloadDelegate {
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard let context = segmentTasks[dataTask.taskIdentifier] else { return }
+        guard let context = locked({ segmentTasks[dataTask.taskIdentifier] }) else { return }
         // FileHandle 写入在 delegate 队列串行执行；进度回主线程更新
         if context.handle == nil {
             // didReceive response 的主线程回调可能还没建好 handle，这里兜底
@@ -645,7 +667,7 @@ extension DownloadManager: URLSessionDataDelegate, URLSessionDownloadDelegate {
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let context = segmentTasks.removeValue(forKey: task.taskIdentifier) {
+        if let context = locked({ segmentTasks.removeValue(forKey: task.taskIdentifier) }) {
             try? context.handle?.close()
             DispatchQueue.main.async { [weak self] in
                 guard let self, let item = self.item(by: context.itemID) else { return }
@@ -673,7 +695,7 @@ extension DownloadManager: URLSessionDataDelegate, URLSessionDownloadDelegate {
             return
         }
         // 后台下载完成/失败在 download delegate 里处理文件，这里只处理错误状态
-        if let itemID = bgTaskItem.removeValue(forKey: task.taskIdentifier),
+        if let itemID = locked({ bgTaskItem.removeValue(forKey: task.taskIdentifier) }),
            let error, (error as NSError).code != NSURLErrorCancelled {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let item = self.item(by: itemID), item.state == .downloading else { return }
@@ -690,7 +712,7 @@ extension DownloadManager: URLSessionDataDelegate, URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
-        guard let itemID = bgTaskItem[downloadTask.taskIdentifier] else { return }
+        guard let itemID = locked({ bgTaskItem[downloadTask.taskIdentifier] }) else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, let item = self.item(by: itemID) else { return }
             item.downloadedBytes = totalBytesWritten
@@ -700,7 +722,7 @@ extension DownloadManager: URLSessionDataDelegate, URLSessionDownloadDelegate {
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
-        guard let itemID = bgTaskItem[downloadTask.taskIdentifier] else { return }
+        guard let itemID = locked({ bgTaskItem[downloadTask.taskIdentifier] }) else { return }
         // 必须在回调返回前同步移走临时文件
         let tempCopy = FileManager.default.temporaryDirectory
             .appendingPathComponent("fd-\(itemID.uuidString)")
