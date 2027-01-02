@@ -79,12 +79,15 @@ final class DownloadItem: ObservableObject, Identifiable, Codable {
 
     var progress: Double {
         guard totalBytes > 0 else { return state == .finished ? 1 : 0 }
-        return min(1, Double(downloadedBytes) / Double(totalBytes))
+        let p = Double(downloadedBytes) / Double(totalBytes)
+        return p.isFinite ? min(max(p, 0), 1) : 0
     }
 
     var etaText: String {
         guard state == .downloading, speed > 0, totalBytes > downloadedBytes else { return "" }
-        let seconds = Int(Double(totalBytes - downloadedBytes) / speed)
+        let raw = Double(totalBytes - downloadedBytes) / speed
+        guard raw.isFinite, raw >= 0 else { return "" }
+        let seconds = Int(min(raw, 86400 * 30)) // 速度极低时不溢出陷阱
         if seconds < 60 { return "剩余 \(seconds) 秒" }
         if seconds < 3600 { return "剩余 \(seconds / 60) 分 \(seconds % 60) 秒" }
         return "剩余 \(seconds / 3600) 小时 \((seconds % 3600) / 60) 分"
@@ -188,6 +191,6 @@ enum DownloadStore {
     }
 
     static func formatSpeed(_ speed: Double) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(max(0, min(speed, 1e12))), countStyle: .file) + "/s"
+        ByteCountFormatter.string(fromByteCount: Int64(speed.isFinite ? max(0, min(speed, 1e12)) : 0), countStyle: .file) + "/s"
     }
 }
